@@ -197,8 +197,14 @@ class FileSecurityAudit {
       } catch (_) {}
 
       int backupAge = -1;
-      if (lastBackupAtSeconds > 0) {
-        final int secs = (nowMs ~/ 1000) - lastBackupAtSeconds;
+      // 兼容直接调用方传入毫秒值（设置字段历史上存在秒/毫秒两种单位）；
+      // 与 security_assessment.normalizeBackupAtSeconds 保持同一判定。
+      final int backupAtSec =
+          lastBackupAtSeconds > 0 && lastBackupAtSeconds >= 1000000000000
+          ? lastBackupAtSeconds ~/ 1000
+          : lastBackupAtSeconds;
+      if (backupAtSec > 0) {
+        final int secs = (nowMs ~/ 1000) - backupAtSec;
         backupAge = secs < 0 ? 0 : secs ~/ 86400;
       }
 

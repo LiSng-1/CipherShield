@@ -447,16 +447,27 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
                     return GestureDetector(
                       onTap: () {
                         if (e.kind == EntryKind.image) {
-                          openImageViewer(context, entries, i);
+                          // 只把图片条目交给查看器并重算初始下标，避免相邻的
+                          // 视频/文件被预取解密或当图片解码。
+                          final ({List<Entry> entries, int index})? sel =
+                              selectViewerEntries(entries, i, EntryKind.image);
+                          if (sel != null) {
+                            openImageViewer(context, sel.entries, sel.index);
+                          }
                         } else if (e.kind == EntryKind.video) {
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => VideoPlayerPage(
-                                entries: entries,
-                                initialIndex: i,
+                          // 视频播放器同样只接收视频条目（避免把图片/文件当视频切集）。
+                          final ({List<Entry> entries, int index})? sel =
+                              selectViewerEntries(entries, i, EntryKind.video);
+                          if (sel != null) {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => VideoPlayerPage(
+                                  entries: sel.entries,
+                                  initialIndex: sel.index,
+                                ),
                               ),
-                            ),
-                          );
+                            );
+                          }
                         } else {
                           Navigator.of(context).push(
                             MaterialPageRoute<void>(

@@ -456,13 +456,14 @@ fn duress_must_not_collide_with_main_password_and_can_be_cleared() {
 
 #[test]
 fn only_create_and_the_two_unlock_paths_can_open_a_session() {
-    // Architecturally, session::open takes a VMK, not a meta tag or Keystore result.
+    // Architecturally, session::open_with takes a VMK plus its source-meta binding
+    // (origin, vault id, slot fingerprint) - never a meta tag or Keystore result.
     // FFI must keep exactly these five call sites unless a new, explicitly reviewed
     // decrypt path is introduced (design §5.4): v1 create/unlock, recovery unlock,
     // and the two v2 paths (create_v2 / unlock_v2). Every other meta operation
     // only borrows the session VMK through `session::with_vmk`.
     let ffi_source = include_str!("../src/ffi.rs");
-    assert_eq!(ffi_source.matches("session::open(vmk)").count(), 5);
+    assert_eq!(ffi_source.matches("session::open_with(vmk,").count(), 5);
     assert!(!ffi_source.contains("meta_tag"));
     for name in [
         "cbx_create_vault(",
@@ -684,6 +685,110 @@ fn kdf_invalid_params_rejected() {
     assert!(create_vault("password123", bad).is_err());
     let bad2 = KdfParams { m_kib: 64, t: 0, p: 1 };
     assert!(create_vault("password123", bad2).is_err());
+}
+
+#[test]
+fn kdf_upper_bounds_rejected_at_every_entry() {
+    use cbx_core::ffi as ffi;
+    let bad = [
+        KdfParams { m_kib: KdfParams::MAX_M_KIB + 1, t: 1, p: 1 },
+        KdfParams { m_kib: 1024, t: KdfParams::MAX_T + 1, p: 1 },
+        KdfParams { m_kib: 1024, t: 1, p: KdfParams::MAX_P + 1 },
+        KdfParams { m_kib: 8, t: 1, p: 2 }, // 低于 Argon2 的 m >= 8*p 下界
+        KdfParams { m_kib: 1024, t: 1, p: u32::MAX }, // 下界比较不得因 8*p 溢出而放行
+        KdfParams { m_kib: 0, t: 1, p: 1 },
+        KdfParams { m_kib: 1024, t: 0, p: 1 },
+        KdfParams { m_kib: 1024, t: 1, p: 0 },
+    ];
+    for p in bad {
+        let e = p.validate().expect_err("bad kdf params must be rejected");
+        assert_eq!(e.code(), 3, "validate {p:?}");
+        // 派生入口（argon2id_raw 内也走 validate）不得真正分配/计算。
+        let e = derive_slot_key(b"pw", &[7u8; 16], p).err().expect("derive must reject");
+        assert_eq!(e.code(), 3, "derive {p:?}");
+        // 创建入口。
+        let e = create_vault("pw", p).err().expect("create must reject");
+        assert_eq!(e.code(), 3, "create {p:?}");
+    }
+
+    // 合法档位与上边界本身仍被接受（边界只做 validate，不实际派生 1 GiB）。
+    for ok in [KdfParams::TEST, KdfParams::LOW, KdfParams::DEFAULT] {
+        assert!(ok.validate().is_ok(), "{ok:?}");
+    }
+    for ok in [
+        KdfParams { m_kib: KdfParams::MAX_M_KIB, t: KdfParams::MAX_T, p: KdfParams::MAX_P },
+        KdfParams { m_kib: 8 * KdfParams::MAX_P, t: 1, p: KdfParams::MAX_P },
+    ] {
+        assert!(ok.validate().is_ok(), "{ok:?}");
+    }
+
+    // 解析入口（strict / lenient）以及所有会解析 meta 的 FFI 入口都必须先拒绝越界参数。
+    let (m, _) = meta_test();
+    let base = serde_json::to_value(&m).unwrap();
+    let mut mp: *mut u8 = std::ptr::null_mut();
+    let mut ml = 0usize;
+    for (key, val) in [
+        ("m_kib", u64::from(KdfParams::MAX_M_KIB) + 1),
+        ("t", u64::from(KdfParams::MAX_T) + 1),
+        ("p", u64::from(KdfParams::MAX_P) + 1),
+    ] {
+        let mut v = base.clone();
+        v["kdf"][key] = serde_json::json!(val);
+        let j = serde_json::to_string(&v).unwrap();
+        let e = VaultMeta::from_json(&j).err().expect("strict parse must reject");
+        assert_eq!(e.code(), 3, "strict parse {key}");
+        let e = VaultMeta::from_json_lenient(&j).err().expect("lenient parse must reject");
+        assert_eq!(e.code(), 3, "lenient parse {key}");
+        let mut h = 0u64;
+        assert_eq!(
+            unsafe { ffi::cbx_unlock(j.as_ptr(), j.len(), b"pw".as_ptr(), 2, &mut h) },
+            3,
+            "cbx_unlock {key}"
+        );
+        assert_eq!(h, 0);
+        assert_eq!(
+            unsafe { ffi::cbx_meta_precheck_password(j.as_ptr(), j.len(), b"pw".as_ptr(), 2) },
+            3,
+            "cbx_meta_precheck_password {key}"
+        );
+        assert_eq!(
+            unsafe { ffi::cbx_unlock_with_recovery(j.as_ptr(), j.len(), b"pw".as_ptr(), 2, &mut h) },
+            3,
+            "cbx_unlock_with_recovery {key}"
+        );
+        assert_eq!(h, 0);
+        assert_eq!(
+            unsafe {
+                ffi::cbx_meta_add_recovery(0, j.as_ptr(), j.len(), b"pw".as_ptr(), 2, &mut mp, &mut ml)
+            },
+            3,
+            "cbx_meta_add_recovery {key}"
+        );
+        assert_eq!(
+            unsafe {
+                ffi::cbx_meta_reset_password(
+                    0, j.as_ptr(), j.len(), b"pw".as_ptr(), 2,
+                    std::ptr::null(), 0, std::ptr::null(), 0, std::ptr::null(), 0,
+                    &mut mp, &mut ml,
+                )
+            },
+            3,
+            "cbx_meta_reset_password {key}"
+        );
+        assert!(mp.is_null() && ml == 0, "失败调用不得产出 meta");
+    }
+
+    // 合法参数的 meta 仍可正常解析与解锁。
+    let j = serde_json::to_string(&m).unwrap();
+    assert!(VaultMeta::from_json(&j).is_ok());
+    let mut h = 0u64;
+    let pw = b"correct horse battery";
+    assert_eq!(
+        unsafe { ffi::cbx_unlock(j.as_ptr(), j.len(), pw.as_ptr(), pw.len(), &mut h) },
+        0
+    );
+    assert!(h > 0);
+    assert_eq!(unsafe { ffi::cbx_close(h) }, 0);
 }
 
 // ------------------------- index -------------------------

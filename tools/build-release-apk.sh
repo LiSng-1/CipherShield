@@ -71,6 +71,9 @@ if [ -z "$PY" ]; then
 fi
 echo "python: $PY"
 
+# 版本号单一来源：pubspec → version.g.dart（「关于」页显示与降级检测常量）
+"$PY" "$(dirname "$0")/gen-version.py"
+
 if [ ! -f "$EXPECTED_FILE" ]; then
   echo "ERROR: 期望发布证书文件不存在: $EXPECTED_FILE（默认应为 tools/release-cert.sha256）" >&2; exit 1
 fi

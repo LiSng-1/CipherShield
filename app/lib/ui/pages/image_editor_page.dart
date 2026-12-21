@@ -64,7 +64,7 @@ class ImageEditorPage extends ConsumerStatefulWidget {
 }
 
 class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
-  static const int _previewMaxDimension = 1600;
+  static const int _previewMaxDimension = kEditorPreviewMaxDimension;
   static const List<int> _brushColors = <int>[
     0xFFFFFFFF,
     0xFFFF453A,
@@ -570,6 +570,12 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
     final ImageAdjustments adjustments = _adjust;
     final ImageFilterPreset filter = _filter;
     final Uint8List original = widget.originalBytes;
+    // 保存前按文件头像素总数预检：超限直接提示，不进入渲染/加密写入流程。
+    final String? limitError = editorSaveLimitError(original);
+    if (limitError != null) {
+      _showError('保存失败：$limitError');
+      return;
+    }
     AppLockGuard.begin();
     setState(() {
       _saving = true;

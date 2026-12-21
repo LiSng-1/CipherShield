@@ -21,7 +21,7 @@ const MethodChannel _security = MethodChannel('cbx/security');
 
 Directory _vaultDir() => isolatedVaultRoot;
 
-Directory _backupRoot() => Directory('${isolatedVaultRoot.path}_backup');
+Directory _backupRoot() => Directory('${isolatedVaultParent.path}/backup');
 
 Map<String, dynamic> _map(String json) =>
     (jsonDecode(json) as Map).cast<String, dynamic>();
@@ -47,7 +47,7 @@ void main() {
   });
 
   tearDown(() {
-    endIsolatedVault(extraDirs: <Directory>[_backupRoot()]);
+    endIsolatedVault();
     messenger.setMockMethodCallHandler(_security, null);
     startupTamperWarning.value = null;
   });

@@ -11,6 +11,13 @@ pub struct KdfParams {
 }
 
 impl KdfParams {
+    /// Upper bounds for parameters read from `vault.meta` (or passed through
+    /// FFI): a tampered/malicious meta must never be able to make one unlock
+    /// attempt allocate gigabytes or burn minutes of CPU. The defaults (256 MiB,
+    /// t=4, p=2) and the low/fast tiers stay far below these limits.
+    pub const MAX_M_KIB: u32 = 1_048_576;
+    pub const MAX_T: u32 = 64;
+    pub const MAX_P: u32 = 16;
     /// 256 MiB, t=4, p=2 (default tier, see plan §2.5)
     pub const DEFAULT: Self = Self {
         m_kib: 256 * 1024,
@@ -31,7 +38,23 @@ impl KdfParams {
     };
 
     pub fn validate(&self) -> crate::error::Result<()> {
-        if self.m_kib < 8 * self.p.max(1) || self.t == 0 || self.p == 0 {
+        if self.m_kib > Self::MAX_M_KIB
+            || self.t > Self::MAX_T
+            || self.p > Self::MAX_P
+            || self.m_kib == 0
+            || self.t == 0
+            || self.p == 0
+        {
+            return Err(crate::error::CbxError::Kdf("invalid params".into()));
+        }
+        // Argon2 requires m_cost >= 8 * lanes; use checked arithmetic so a huge
+        // `p` can never overflow the lower-bound comparison.
+        let min_mem = self
+            .p
+            .max(1)
+            .checked_mul(8)
+            .ok_or_else(|| crate::error::CbxError::Kdf("invalid params".into()))?;
+        if self.m_kib < min_mem {
             return Err(crate::error::CbxError::Kdf("invalid params".into()));
         }
         Ok(())

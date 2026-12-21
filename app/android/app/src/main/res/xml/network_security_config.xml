@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  网络安全配置：仅对本机回环地址放行明文 HTTP。
+  用途：加密视频/缩略图经 Rust loopback 代理以 http://127.0.0.1:<port>/<token> 流式播放
+  （Media3 DefaultHttpDataSource / HttpURLConnection / HttpClient）。Android 17 之前
+  localhost 没有隐式明文豁免，usesCleartextTraffic="false" 会直接拦截这些请求。
+  base-config 保持禁止明文：其他任何域名/IP 仍不允许 HTTP 明文流量。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

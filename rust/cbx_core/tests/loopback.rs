@@ -9,7 +9,7 @@ use cbx_core::loopback::{self, SegCache, SEG_CACHE_MAX_BYTES, SEG_CACHE_MAX_ENTR
 use cbx_core::mem::{wipe, Vmk};
 use cbx_core::session;
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -29,6 +29,24 @@ fn temp(name: &str) -> PathBuf {
     std::env::temp_dir().join(name)
 }
 
+/// 用固定 VMK 把一个明文加密成 CBOX 对象文件并返回其路径（不创建会话）。
+fn write_object(seed: u8, name: &str, plain: &[u8], seg: u32) -> PathBuf {
+    let k = vmk(seed);
+    let mut out = Vec::new();
+    encrypt_object_with(
+        &k,
+        &mut &plain[..],
+        &mut out,
+        Manifest::new(name, "video/mp4"),
+        seg,
+        1_700_000_000,
+    )
+    .unwrap();
+    let path = temp(name);
+    std::fs::write(&path, &out).unwrap();
+    path
+}
+
 /// 测试服务器：Drop 时自动 stop（幂等）/ close 会话 / 删临时文件。
 struct Server {
     h: u64,
@@ -39,19 +57,7 @@ struct Server {
 
 impl Server {
     fn start(seed: u8, name: &str, plain: &[u8], seg: u32) -> Self {
-        let k = vmk(seed);
-        let mut out = Vec::new();
-        encrypt_object_with(
-            &k,
-            &mut &plain[..],
-            &mut out,
-            Manifest::new(name, "video/mp4"),
-            seg,
-            1_700_000_000,
-        )
-        .unwrap();
-        let path = temp(name);
-        std::fs::write(&path, &out).unwrap();
+        let path = write_object(seed, name, plain, seg);
         let h = session::open(vmk(seed));
         let (port, token) = loopback::start(h, path.to_str().unwrap(), "video/mp4").unwrap();
         Self { h, port, token, path }
@@ -118,6 +124,12 @@ fn req(s: &mut TcpStream, line: &str) {
 
 fn range_req(s: &mut TcpStream, token: &str, range: &str) {
     write!(s, "GET /{token} HTTP/1.1\r\nHost: x\r\nRange: {range}\r\n\r\n").unwrap();
+}
+
+/// 端口是否已停止服务（connect 被拒绝/超时）。
+fn port_closed(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(800)).is_err()
 }
 
 // ------------------------- keep-alive + Range/206 语义回归 -------------------------
@@ -449,5 +461,271 @@ fn bench_cold_vs_cached_seek() {
         "[bench] cold seek (miss): {:?} / cached seek (hit): {:?}",
         avg(&cold),
         avg(&hot)
+    );
+}
+
+// ------------------------- 会话生命周期：关闭会话即停止服务 -------------------------
+
+#[test]
+fn close_session_stops_all_loopback_services() {
+    let _g = glock();
+    let plain1: Vec<u8> = (0..20_000u32).map(|i| (i % 251) as u8).collect();
+    let plain2: Vec<u8> = (0..9_000u32).map(|i| (i % 241) as u8).collect();
+    let path1 = write_object(67, "lb_close1.cbox", &plain1, 4096);
+    let path2 = write_object(67, "lb_close2.cbox", &plain2, 4096);
+    let h = session::open(vmk(67));
+    let (port1, token1) = loopback::start(h, path1.to_str().unwrap(), "video/mp4").unwrap();
+    let (port2, token2) = loopback::start(h, path2.to_str().unwrap(), "video/mp4").unwrap();
+    let obj1 = loopback::server_obj_id(port1).unwrap();
+    let obj2 = loopback::server_obj_id(port2).unwrap();
+
+    // 关闭前两个 URL 都可用，并在全局段缓存里留下明文段。
+    let mut s1 = connect(port1);
+    range_req(&mut s1, &token1, "bytes=0-99");
+    let r1 = read_resp(&mut s1, true);
+    assert!(r1.head.starts_with("HTTP/1.1 206"), "{}", r1.head);
+    assert_eq!(r1.body, plain1[0..100]);
+    let mut s2 = connect(port2);
+    range_req(&mut s2, &token2, "bytes=0-99");
+    let r2 = read_resp(&mut s2, true);
+    assert!(r2.head.starts_with("HTTP/1.1 206"), "{}", r2.head);
+    assert_eq!(r2.body, plain2[0..100]);
+    assert!(loopback::cache_entries_of(obj1) >= 1);
+    assert!(loopback::cache_entries_of(obj2) >= 1);
+
+    // 只关闭会话（不调用 loopback::stop）：该会话启动的所有服务都必须停止。
+    assert!(session::close(h));
+    assert!(loopback::server_obj_id(port1).is_none(), "会话关闭后服务登记仍在");
+    assert!(loopback::server_obj_id(port2).is_none(), "会话关闭后服务登记仍在");
+    assert!(port_closed(port1), "会话关闭后旧 URL 端口仍在服务");
+    assert!(port_closed(port2), "会话关闭后旧 URL 端口仍在服务");
+    assert_eq!(loopback::cache_entries_of(obj1), 0, "会话关闭后明文段缓存未清零");
+    assert_eq!(loopback::cache_entries_of(obj2), 0, "会话关闭后明文段缓存未清零");
+    // 再次 close 为 BadSession，不应重新启动任何东西。
+    assert!(!session::close(h));
+    let _ = std::fs::remove_file(&path1);
+    let _ = std::fs::remove_file(&path2);
+}
+
+#[test]
+fn ffi_close_stops_session_loopback() {
+    let _g = glock();
+    let plain: Vec<u8> = (0..30_000u32).map(|i| (i % 247) as u8).collect();
+    let path = write_object(68, "lb_ffi_close.cbox", &plain, 4096);
+    let h = session::open(vmk(68));
+    let (port, token) = loopback::start(h, path.to_str().unwrap(), "video/mp4").unwrap();
+    let obj = loopback::server_obj_id(port).unwrap();
+
+    let mut s = connect(port);
+    range_req(&mut s, &token, "bytes=100-199");
+    let r = read_resp(&mut s, true);
+    assert_eq!(r.body, plain[100..200]);
+    assert!(loopback::cache_entries_of(obj) >= 1);
+
+    // FFI cbx_close 必须停止该会话启动的服务、清缓存，而不是只删会话表项。
+    assert_eq!(unsafe { cbx_core::ffi::cbx_close(h) }, 0);
+    assert!(loopback::server_obj_id(port).is_none());
+    assert!(port_closed(port), "cbx_close 后旧 URL 仍在服务");
+    assert_eq!(loopback::cache_entries_of(obj), 0, "cbx_close 后明文段缓存未清零");
+    assert_eq!(
+        unsafe { cbx_core::ffi::cbx_close(h) },
+        cbx_core::CbxError::BadSession.code()
+    );
+    let _ = std::fs::remove_file(&path);
+}
+
+// ------------------------- stop 在途响应：截断 + 缓存不回流 -------------------------
+
+#[test]
+fn stop_truncates_inflight_response_and_does_not_refill_cache() {
+    let _g = glock();
+    // 8 MiB / 64 KiB 段（128 段）：远大于 loopback 的 socket 缓冲，客户端停读后
+    // handler 必然卡在写 body 的中途，stop 一定能观察到「在途响应」。
+    let plain: Vec<u8> = (0..(8u32 * 1024 * 1024)).map(|i| (i % 251) as u8).collect();
+    let srv = Server::start(69, "lb_inflight.cbox", &plain, 64 * 1024);
+    let obj = loopback::server_obj_id(srv.port).unwrap();
+    let mut s = connect(srv.port);
+    write!(s, "GET /{} HTTP/1.1\r\nHost: x\r\n\r\n", srv.token).unwrap();
+
+    // 只读响应头和一小段 body，随后停止读取。
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let split = loop {
+        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break p;
+        }
+        let n = s.read(&mut tmp).expect("read head failed");
+        assert!(n > 0, "EOF before head complete");
+        buf.extend_from_slice(&tmp[..n]);
+    };
+    let head = String::from_utf8_lossy(&buf[..split]).to_string();
+    assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
+    let cl = content_length(&head);
+    assert_eq!(cl, plain.len());
+    let mut body = buf[split + 4..].to_vec();
+    while body.len() < 4096 {
+        let n = s.read(&mut tmp).expect("read body prefix failed");
+        assert!(n > 0, "EOF before body prefix");
+        body.extend_from_slice(&tmp[..n]);
+    }
+    assert!(body.len() < cl, "整个响应不应已被读入客户端缓冲");
+    // handler 正在流式输出：至少首批段已解密并入全局缓存。
+    assert!(loopback::cache_entries_of(obj) >= 1, "在途请求应已产生缓存段");
+
+    let t0 = Instant::now();
+    assert!(loopback::stop(srv.port), "服务应处于运行状态");
+    assert!(
+        t0.elapsed() < Duration::from_secs(5),
+        "stop 被在途写阻塞: {:?}",
+        t0.elapsed()
+    );
+    // stop 返回后：段缓存必须已被清零，旧 handler 不得再回填。
+    assert_eq!(loopback::cache_entries_of(obj), 0, "stop 返回后仍有明文段驻留缓存");
+
+    // 客户端把剩余数据读完：响应必须被截断（总长度 < Content-Length）。
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    loop {
+        match s.read(&mut tmp) {
+            Ok(0) => break,
+            Ok(n) => body.extend_from_slice(&tmp[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => {
+                panic!("stop 后连接未及时关闭: {e}")
+            }
+            Err(_) => break, // RST：同样表示连接已被服务端中断
+        }
+    }
+    assert!(
+        body.len() < cl,
+        "stop 后响应未被截断: got {} of {cl} bytes",
+        body.len()
+    );
+    // 已收到的前缀仍是正确明文（截断发生在段/块边界，不会错位）。
+    assert_eq!(&body[..], &plain[..body.len()], "已输出的前缀数据不正确");
+    // 给任何潜在的在途线程留出回填窗口：缓存必须保持为 0。
+    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(loopback::cache_entries_of(obj), 0, "stop 后旧 handler 回填了明文段缓存");
+}
+
+#[test]
+fn stop_wakes_idle_keepalive_connection() {
+    let _g = glock();
+    let plain: Vec<u8> = (0..20_000u32).map(|i| (i % 239) as u8).collect();
+    let srv = Server::start(72, "lb_idle_stop.cbox", &plain, 4096);
+    let mut s = connect(srv.port);
+    range_req(&mut s, &srv.token, "bytes=0-99");
+    let r = read_resp(&mut s, true);
+    assert!(r.head.starts_with("HTTP/1.1 206"), "{}", r.head);
+    assert!(r.head.contains("Connection: keep-alive"), "{}", r.head);
+
+    // 客户端不再发请求：handler 此时阻塞在 keep-alive 的空闲读上。
+    // stop 必须 shutdown 唤醒它并 join，而不是等到空闲/请求头超时。
+    let t0 = Instant::now();
+    assert!(loopback::stop(srv.port));
+    let elapsed = t0.elapsed();
+    assert!(elapsed < Duration::from_secs(1), "stop 未立即唤醒空闲 keep-alive 连接: {elapsed:?}");
+    s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut b = [0u8; 8];
+    match s.read(&mut b) {
+        Ok(0) => {}
+        Err(ref e) if e.kind() == std::io::ErrorKind::ConnectionReset || e.kind() == std::io::ErrorKind::ConnectionAborted => {}
+        other => panic!("stop 后空闲连接应被关闭，实际: {other:?}"),
+    }
+}
+
+// ------------------------- 并发连接上限 / 请求头读取时限 -------------------------
+
+#[test]
+fn connection_limit_rejects_excess_and_recovers() {
+    let _g = glock();
+    let plain: Vec<u8> = (0..10_000u32).map(|i| (i % 249) as u8).collect();
+    let srv = Server::start(70, "lb_limit.cbox", &plain, 4096);
+    let max = loopback::MAX_CONCURRENT_CONNECTIONS;
+    assert!(max >= 1);
+    assert_eq!(loopback::server_conn_stats(srv.port).unwrap().max, max);
+
+    // 占满全部并发名额（每个连接只连不发，handler 阻塞在读请求头）。
+    let mut idle = Vec::with_capacity(max);
+    for _ in 0..max {
+        idle.push(connect(srv.port));
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let st = loopback::server_conn_stats(srv.port).unwrap();
+        if st.active == max {
+            break;
+        }
+        assert!(Instant::now() < deadline, "活动连接数未达到上限: {st:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // 第 max+1 个连接：不 spawn 线程、不读请求，快速关闭。
+    let mut over = connect(srv.port);
+    over.set_read_timeout(Some(Duration::from_millis(1500))).unwrap();
+    let _ = over.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+    let mut b = [0u8; 64];
+    let closed = loop {
+        match over.read(&mut b) {
+            Ok(0) => break true,
+            Ok(n) => panic!("超限连接仍返回了 {n} 字节"),
+            Err(ref e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                break false
+            }
+            Err(_) => break true, // RST：同样表示立即关闭
+        }
+    };
+    assert!(closed, "超限连接未在 1.5s 内被快速关闭");
+    let st = loopback::server_conn_stats(srv.port).unwrap();
+    assert!(st.rejected >= 1, "超限连接未被拒绝计数: {st:?}");
+    assert_eq!(st.active, max, "超限连接不应占用活动名额");
+
+    // 释放空闲连接后名额归还，正常请求恢复服务。
+    drop(idle);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let st = loopback::server_conn_stats(srv.port).unwrap();
+        if st.active == 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "空闲连接未归还名额: {st:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut s = connect(srv.port);
+    range_req(&mut s, &srv.token, "bytes=0-99");
+    let r = read_resp(&mut s, true);
+    assert!(r.head.starts_with("HTTP/1.1 206"), "{}", r.head);
+    assert_eq!(r.body, plain[0..100]);
+}
+
+#[test]
+fn slow_partial_header_is_closed_after_deadline() {
+    let _g = glock();
+    let plain: Vec<u8> = (0..2_000u32).map(|i| (i % 233) as u8).collect();
+    let srv = Server::start(71, "lb_header.cbox", &plain, 4096);
+    let mut s = connect(srv.port);
+    // 只发半个请求头（永不出现 \r\n\r\n），之后静默：服务端必须在总时限后关闭。
+    s.write_all(b"GET /").unwrap();
+    s.set_read_timeout(Some(loopback::HEADER_READ_TIMEOUT + Duration::from_secs(4))).unwrap();
+    let t0 = Instant::now();
+    let mut b = [0u8; 8];
+    match s.read(&mut b) {
+        Ok(0) => {}
+        Err(ref e)
+            if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut =>
+        {
+            panic!("不完整请求头未被总时限关闭（等待 {:?}）", t0.elapsed())
+        }
+        other => panic!("不完整请求头应被关闭，实际: {other:?}"),
+    }
+    let elapsed = t0.elapsed();
+    assert!(
+        elapsed >= loopback::HEADER_READ_TIMEOUT - Duration::from_millis(200),
+        "请求头在总时限前被关闭: {elapsed:?}"
+    );
+    assert!(
+        elapsed < loopback::HEADER_READ_TIMEOUT + Duration::from_secs(2),
+        "请求头读取未被总时限约束: {elapsed:?}"
     );
 }

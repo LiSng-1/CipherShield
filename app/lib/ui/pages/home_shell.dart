@@ -9,6 +9,7 @@ import '../../app.dart';
 import '../../bridge/cbx_core.dart';
 import '../../bridge/saf_bridge.dart';
 import '../../data/app_settings.dart';
+import '../../data/capsules.dart';
 import '../../data/import_service.dart';
 import '../../data/import_progress.dart';
 import '../../data/library_controller.dart';
@@ -18,6 +19,7 @@ import '../overlays/image_viewer.dart';
 import '../widgets/album_sheets.dart';
 import '../widgets/async_thumb.dart';
 import '../widgets/backdrop.dart';
+import '../widgets/capsule_editor_sheet.dart';
 import '../widgets/ds_snack_bar.dart';
 import '../widgets/import_progress_overlay.dart';
 import '../widgets/memory_card.dart';
@@ -73,14 +75,27 @@ class _HomeShellState extends ConsumerState<HomeShell>
     value: 1,
   )..addStatusListener(_onTabAnimStatus);
 
-  // Tab 子树只构造一次：外层 setState/动画期间复用同一批 Widget，Flutter 不会
-  // 触发非活动 Tab 的 element 更新/重建。
-  late final List<Widget> _tabs = <Widget>[
-    const _MediaTab(kind: _MediaKind.image),
-    const _MediaTab(kind: _MediaKind.video),
-    const _FilesTab(),
-    const _SettingsTab(),
-  ];
+  // Tab 子树默认只构造一次：外层 setState/切换动画期间复用同一批 Widget，Flutter
+  // 不会触发非活动 Tab 的 element 更新/重建。但各 Tab 在 build 里静态读取 DsColors，
+  // 色板切换（含深色时间表到点自动切换）不会让 const/identical 子树自动刷新；
+  // 因此记录构造时的色板 revision，revision 变化时重新构造同一批 Tab（同 runtimeType、
+  // 无 key，Element/State 原地复用，搜索文本/滚动位置等状态保留）。
+  List<Widget>? _tabs;
+  int _tabsRevision = -1;
+
+  List<Widget> _currentTabs() {
+    final int revision = DsColors.revision.value;
+    if (_tabs == null || revision != _tabsRevision) {
+      _tabsRevision = revision;
+      _tabs = <Widget>[
+        _MediaTab(kind: _MediaKind.image),
+        _MediaTab(kind: _MediaKind.video),
+        _FilesTab(),
+        _SettingsTab(),
+      ];
+    }
+    return _tabs!;
+  }
 
   void _onTabAnimStatus(AnimationStatus status) {
     if (status == AnimationStatus.completed &&
@@ -194,6 +209,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
     final AppSettings st = ref.watch(settingsProvider);
     final AppTransitionMode mode = appTransitionModeFrom(st.appTransition);
     final ImportProgress? progress = ref.watch(importProgressProvider);
+    final List<Widget> tabs = _currentTabs();
     return PopScope(
       // 导入写入索引期间禁止返回退出；模态进度层同时拦住底部 Tab 与重复导入。
       canPop: progress == null,
@@ -215,8 +231,8 @@ class _HomeShellState extends ConsumerState<HomeShell>
                     child: Stack(
                       fit: StackFit.expand,
                       children: <Widget>[
-                        for (int i = 0; i < _tabs.length; i++)
-                          _buildTabLayer(i, _tabs[i], mode),
+                        for (int i = 0; i < tabs.length; i++)
+                          _buildTabLayer(i, tabs[i], mode),
                       ],
                     ),
                   ),
@@ -320,7 +336,9 @@ class _MediaTab extends ConsumerStatefulWidget {
 }
 
 class _MediaTabState extends ConsumerState<_MediaTab> {
-  int _chip = 0;
+  /// 当前选中分类胶囊的 **id**（非下标：胶囊可被隐藏/删除/重排，下标会错位）。
+  /// 失效时（当前列表里没有）由 build 回退到第一个胶囊，不写状态。
+  String _chipId = 'all';
   final TextEditingController _search = TextEditingController();
   bool _importing = false;
 
@@ -366,27 +384,6 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
 
   /// 边缘自动滚动最大速度（px/帧）：方案允许 12→18–24，防长列表滚动太慢。
   static const double _autoScrollMaxStep = 22;
-
-  static const List<String> _imageChips = [
-    '全部',
-    '最近添加',
-    '收藏',
-    '大文件',
-    '收件箱',
-    '上个月',
-    '未收藏',
-    '未整理',
-  ];
-  static const List<String> _videoChips = [
-    '全部',
-    '最近添加',
-    '收藏',
-    '大文件',
-    '截图',
-    '收件箱',
-    '上个月',
-    '未收藏',
-  ];
 
   @override
   void initState() {
@@ -445,10 +442,11 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
     });
   }
 
-  List<Entry> _apply(List<Entry> src, AppSettings st, String chip) {
+  /// 列表筛选：搜索（文件名/备注）与胶囊谓词正交，随后按设置排序。
+  /// 胶囊谓词统一走 [ResolvedCapsule.matches]（docs/18 §6）：预设逐字复刻旧
+  /// switch 语义，自定义胶囊为多维度 AND，全部是能真实作用于列表的谓词。
+  List<Entry> _apply(List<Entry> src, AppSettings st, ResolvedCapsule chip) {
     final int now = DateTime.now().millisecondsSinceEpoch;
-    final DateTime nowDt = DateTime.now();
-    final DateTime prevMonth = DateTime(nowDt.year, nowDt.month - 1);
     final String q = _search.text.trim().toLowerCase();
     final List<Entry> list = src.where((e) {
       if (q.isNotEmpty &&
@@ -456,25 +454,7 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
           !e.note.toLowerCase().contains(q)) {
         return false;
       }
-      switch (chip) {
-        case '最近添加':
-          return now - e.importedAt <= 7 * 86400000;
-        case '收藏':
-          return e.favorite;
-        case '大文件':
-          return e.plainSize >= st.ruleLargeMb * 1024 * 1024;
-        case '收件箱':
-          return e.inbox;
-        case '上个月':
-          final DateTime t = DateTime.fromMillisecondsSinceEpoch(e.takenAt);
-          return t.year == prevMonth.year && t.month == prevMonth.month;
-        case '未收藏':
-          return !e.favorite;
-        case '未整理':
-          return !e.inbox && e.albumIds.isEmpty;
-        default:
-          return true;
-      }
+      return chip.matches(e, st, nowMs: now);
     }).toList();
     // C5 排序面板：字段（日期/名称/大小/类型）× 方向（升/降）；查看器顺序与网格同源
     int compare(Entry a, Entry b) {
@@ -864,6 +844,12 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
         .set((AppSettings s) => s.gridColumns = next);
   }
 
+  /// 长按分类胶囊 → 编辑面板（显示/隐藏/排序/新建自定义；与设置页
+  /// 「外观 → 相册分类 → 分类胶囊管理」是同一个弹层，docs/18 §5.1）。
+  Future<void> _openCapsuleEditor({required bool isImage}) async {
+    await showCapsuleEditorSheet(context, image: isImage);
+  }
+
   Future<void> _showSortSheet() async {
     await showDsSheet<void>(
       context: context,
@@ -1000,12 +986,26 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
       _showSoon(context, '保险箱未解锁');
       return;
     }
-    AppLockGuard.begin();
+    if (ref.read(libraryProvider).loadFailed) {
+      _showSoon(context, '索引读取失败，已禁止写入；请重新解锁或从备份恢复');
+      return;
+    }
+    // 自动锁闸门只覆盖真正的读取/解密/写盘临界区，不覆盖之后等待用户操作的
+    // 结果/删除确认弹层（否则切后台自动锁会被弹层无限期推迟）。
+    bool lockHeld = false;
+    void releaseLock() {
+      if (!lockHeld) return;
+      lockHeld = false;
+      AppLockGuard.end();
+    }
+
     setState(() => _importing = true);
     progress.update(
       const ImportProgress(phase: ImportPhase.preparing, total: 0),
     );
     try {
+      AppLockGuard.begin();
+      lockHeld = true;
       final Directory src = await _importSourceDir();
       if (!src.existsSync()) src.createSync(recursive: true);
       final ImportService svc = ImportService.fromSettings(
@@ -1049,6 +1049,8 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
         );
         await lib.addImported(out.imported);
       }
+      // 索引已落盘：在展示结果弹层/等待用户确认删除前释放自动锁闸门。
+      releaseLock();
       progress.clear();
       if (!mounted) return;
       await showImportResultSheet(context, '扫描导入目录 · ${src.path}', out);
@@ -1079,7 +1081,8 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
     } finally {
       progress.clear();
       if (mounted) setState(() => _importing = false);
-      AppLockGuard.end();
+      // 异常/提前 return 路径兜底释放；正常路径已释放时为无操作（不重复 end）。
+      releaseLock();
     }
   }
 
@@ -1314,15 +1317,20 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
   Widget build(BuildContext context) {
     final bool isImage = widget.kind == _MediaKind.image;
     final LibraryState lib = ref.watch(libraryProvider);
+    if (lib.loadFailed) return _LibraryLoadErrorView(state: lib);
     final AppSettings st = ref.watch(settingsProvider);
-    final List<String> chips = isImage ? _imageChips : _videoChips;
+    // 分类胶囊：按设置解析（顺序/显隐/自定义，docs/18）；选中项失效回退第一个。
+    final List<ResolvedCapsule> capsules = resolveCapsules(
+      st,
+      image: isImage,
+    );
+    final ResolvedCapsule active = capsules.firstWhere(
+      (ResolvedCapsule c) => c.id == _chipId,
+      orElse: () => capsules.first,
+    );
     final EntryKind kind = isImage ? EntryKind.image : EntryKind.video;
     final List<Entry> base = lib.byKind(kind);
-    final List<Entry> list = _apply(
-      base,
-      st,
-      chips[_chip.clamp(0, chips.length - 1)],
-    );
+    final List<Entry> list = _apply(base, st, active);
     final int totalBytes = list.fold(0, (s, e) => s + e.plainSize);
 
     // C7：数据 / 筛选 / 搜索 / 排序变化后，先清掉已不在当前列表里的选中项。
@@ -1522,16 +1530,29 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
                                   vertical: 4,
                                 ),
                                 scrollDirection: Axis.horizontal,
-                                itemCount: chips.length,
+                                itemCount: capsules.length,
                                 separatorBuilder: (_, _) =>
                                     const SizedBox(width: DsSpace.sm),
-                                itemBuilder: (_, i) => Center(
-                                  child: DsFilterChip(
-                                    label: chips[i],
-                                    selected: _chip == i,
-                                    onTap: () => setState(() => _chip = i),
-                                  ),
-                                ),
+                                itemBuilder: (_, i) {
+                                  final ResolvedCapsule cap = capsules[i];
+                                  // 长按胶囊 → 编辑面板（显示/隐藏/排序/自定义）；
+                                  // 点按仍是切换筛选，手势分层互不抢占。
+                                  return Center(
+                                    child: GestureDetector(
+                                      key: ValueKey<String>(
+                                        'media.chip.${cap.id}',
+                                      ),
+                                      onLongPress: () =>
+                                          _openCapsuleEditor(isImage: isImage),
+                                      child: DsFilterChip(
+                                        label: cap.label,
+                                        selected: active.id == cap.id,
+                                        onTap: () =>
+                                            setState(() => _chipId = cap.id),
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
                             ),
                             const SizedBox(height: DsSpace.lg),
@@ -1896,6 +1917,7 @@ class _FilesTabState extends ConsumerState<_FilesTab> {
   @override
   Widget build(BuildContext context) {
     final LibraryState lib = ref.watch(libraryProvider);
+    if (lib.loadFailed) return _LibraryLoadErrorView(state: lib);
     final List<Entry> all = lib.byKind(EntryKind.file);
     final String q = _search.text.trim().toLowerCase();
     final List<Entry> files = q.isEmpty
@@ -2396,6 +2418,51 @@ class _TimelineYearHeader extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 索引读取/解密失败时的兜底视图：明确告知失败，不能再显示成“空保险箱”
+/// 诱导用户导入并覆盖原索引；控制器已拒绝一切写回，原索引保持不变。
+class _LibraryLoadErrorView extends StatelessWidget {
+  const _LibraryLoadErrorView({required this.state});
+
+  final LibraryState state;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(DsSpace.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(Icons.error_outline_rounded, size: 42, color: DsColors.danger),
+            const SizedBox(height: DsSpace.md),
+            Text(
+              '保险箱索引读取失败',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                color: DsColors.text,
+              ),
+            ),
+            const SizedBox(height: DsSpace.sm),
+            Text(
+              state.error ?? '索引文件无法解密或已损坏。',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13.5, color: DsColors.textSecondary),
+            ),
+            const SizedBox(height: DsSpace.md),
+            Text(
+              '已保护原始索引不被覆盖：当前禁止导入、删除等写入操作。'
+              '请重新解锁重试，或从备份恢复。',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, height: 1.5, color: DsColors.textTertiary),
+            ),
+          ],
+        ),
       ),
     );
   }

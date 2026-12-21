@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../bridge/saf_bridge.dart';
+import '../security/app_lock.dart';
 import 'export_service.dart';
 
 /// 备份导出 MIME：CBBX 本身已是密文容器，按二进制原样复制，不做任何再加密。
@@ -137,6 +138,12 @@ Future<int> copyBackupToSink({
 ///    MIME `application/octet-stream`；返回 null 表示用户取消，不产生任何目标文件；
 /// 2. [sinkFor]（默认 SAF 流式输出）打开目标，分块原样复制 CBBX 密文；
 /// 3. 成功返回 [BackupExportResult]；失败抛 [BackupExportException] 并清理半成品。
+///
+/// 自动锁闸门（[AppLockGuard]）**只覆盖真正的写文件 I/O 临界区**（打开 sink +
+/// 分块拷贝）：用户在系统保存位置选择器停留期间（[pickTarget] 尚未返回）不持有
+/// 闸门，自动锁定不会被无限延后；选择器返回后才 begin，拷贝成功/失败（含打开
+/// 目标失败）都会在 finally 中配对 end。调用方不要再把整个函数包进
+/// `AppLockGuard.protectAsync`。
 Future<BackupExportResult?> exportBackupFile({
   required File backup,
   String? suggestedFileName,
@@ -160,17 +167,22 @@ Future<BackupExportResult?> exportBackupFile({
   if (target == null || target.isEmpty) {
     return null; // 用户取消：目标侧不会有任何文件。
   }
-  ExportSink sink;
-  try {
-    sink = sinkFor(target);
-  } catch (error) {
-    throw BackupExportException('导出失败：无法打开导出目标：$error');
-  }
-  final int written = await copyBackupToSink(
-    backup: backup,
-    sink: sink,
-    chunkSize: chunkSize,
-    onProgress: onProgress,
-  );
-  return BackupExportResult(target: target, bytesWritten: written);
+  final String resolvedTarget = target;
+  // 只在临界区持有自动锁闸门：pickTarget（可能长时间等待用户操作）已返回。
+  // protectAsync 的 finally 保证拷贝成功 / 写入失败 / 打开目标失败都只释放一次。
+  return AppLockGuard.protectAsync(() async {
+    ExportSink sink;
+    try {
+      sink = sinkFor(resolvedTarget);
+    } catch (error) {
+      throw BackupExportException('导出失败：无法打开导出目标：$error');
+    }
+    final int written = await copyBackupToSink(
+      backup: backup,
+      sink: sink,
+      chunkSize: chunkSize,
+      onProgress: onProgress,
+    );
+    return BackupExportResult(target: resolvedTarget, bytesWritten: written);
+  });
 }

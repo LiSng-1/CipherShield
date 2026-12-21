@@ -11,9 +11,9 @@ import 'package:cipher_shield/data/playback_resume.dart';
 import 'package:cipher_shield/data/vault_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:image/image.dart' as img;
 
 import 'support/isolated_vault_dir.dart';
+import 'package:image/image.dart' as img;
 
 Entry _video(String id) => Entry(
   id: id,

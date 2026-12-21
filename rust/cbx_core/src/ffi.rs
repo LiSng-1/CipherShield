@@ -2,7 +2,7 @@
 
 use crate::error::{CbxError, Result};
 use crate::format::{self, Manifest};
-use crate::session;
+use crate::session::{self, Origin};
 use crate::vault::{HardwareSlot, LockShortcut, VaultMeta, META_SCHEMA_V2};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice;
@@ -46,12 +46,16 @@ pub unsafe extern "C" fn cbx_unlock(
         let pass = std::str::from_utf8(pass_bytes).map_err(|_| CbxError::BadPassword)?;
         let meta = VaultMeta::from_json(meta_str)?;
         let vmk = meta.unlock(pass)?;
-        let h = session::open(vmk);
+        let fp = meta.slot_fingerprint(Origin::Password);
+        let h = session::open_with(vmk, Origin::Password, &meta.vault_id, fp);
         *out_handle = h;
         Ok(())
     })
 }
 
+/// Close a session handle: drops its VMK and stops every loopback service
+/// started through it (joining the service threads and wiping their plaintext
+/// segment caches) before returning 0.
 #[no_mangle]
 pub unsafe extern "C" fn cbx_close(handle: u64) -> i32 {
     if session::close(handle) {
@@ -157,8 +161,9 @@ pub unsafe extern "C" fn cbx_create_vault(
             .map_err(|_| CbxError::Meta("utf8".into()))?;
         let params = crate::kdf::KdfParams { m_kib, t, p };
         let (meta, vmk) = crate::vault::create_vault(pass, params)?;
+        let fp = meta.slot_fingerprint(Origin::Password);
         let json = meta.to_json()?;
-        let handle = session::open(vmk);
+        let handle = session::open_with(vmk, Origin::Password, &meta.vault_id, fp);
         *out_handle = handle;
         write_out(json.into_bytes().into_boxed_slice(), out_meta_ptr, out_meta_len);
         Ok(())
@@ -179,6 +184,9 @@ pub unsafe extern "C" fn cbx_recovery_generate(out_ptr: *mut *mut u8, out_len: *
 }
 
 /// Add / replace the recovery slot in vault.meta (caller persists returned JSON).
+/// Ownership: the session VMK must belong to the target meta (same `vault_id`
+/// and still the exact password/recovery slot this session was opened from),
+/// otherwise `Corrupted` (6); bad/closed handle is `BadSession` (13).
 #[no_mangle]
 pub unsafe extern "C" fn cbx_meta_add_recovery(
     handle: u64,
@@ -200,10 +208,22 @@ pub unsafe extern "C" fn cbx_meta_add_recovery(
         // Recovery is format-identical for v1/v2 and must never be blocked by a
         // damaged hardware slot: lenient parse (schema 1/2 only).
         let mut meta = VaultMeta::from_json_lenient(meta_str)?;
-        let json = session::with_vmk(handle, |vmk| {
-            meta.add_recovery_slot(vmk, key)?;
-            meta.to_json()
-        })?;
+        let vault_id = meta.vault_id.clone();
+        let fp_pw = meta.slot_fingerprint(Origin::Password);
+        let fp_rec = meta.slot_fingerprint(Origin::Recovery);
+        let json = session::with_vmk_checked(
+            handle,
+            &vault_id,
+            |origin| match origin {
+                Origin::Password => fp_pw,
+                Origin::Recovery => fp_rec,
+            },
+            None,
+            |vmk| {
+                meta.add_recovery_slot(vmk, key)?;
+                meta.to_json()
+            },
+        )?;
         write_out(json.into_bytes().into_boxed_slice(), out_meta_ptr, out_meta_len);
         Ok(())
     })
@@ -229,7 +249,8 @@ pub unsafe extern "C" fn cbx_unlock_with_recovery(
         // Lenient parse: the recovery slot never depends on H / hardware_slot.
         let meta = VaultMeta::from_json_lenient(meta_str)?;
         let vmk = meta.unlock_with_recovery(key)?;
-        let h = session::open(vmk);
+        let fp = meta.slot_fingerprint(Origin::Recovery);
+        let h = session::open_with(vmk, Origin::Recovery, &meta.vault_id, fp);
         *out_handle = h;
         Ok(())
     })
@@ -687,7 +708,8 @@ pub unsafe extern "C" fn cbx_create_vault_v2(
         if reparsed != meta {
             return Err(CbxError::Corrupted);
         }
-        let handle = session::open(vmk);
+        let fp = meta.slot_fingerprint(Origin::Password);
+        let handle = session::open_with(vmk, Origin::Password, &meta.vault_id, fp);
         *out_handle = handle;
         write_out(json.into_bytes().into_boxed_slice(), out_meta_ptr, out_meta_len);
         Ok(())
@@ -722,7 +744,8 @@ pub unsafe extern "C" fn cbx_unlock_v2(
             .map_err(|_| CbxError::BadPassword)?;
         let h = HwSecret::read_required(hw_ptr, hw_len)?;
         let vmk = meta.unlock_v2(pass, h.as_array())?;
-        let handle = session::open(vmk);
+        let fp = meta.slot_fingerprint(Origin::Password);
+        let handle = session::open_with(vmk, Origin::Password, &meta.vault_id, fp);
         *out_handle = handle;
         Ok(())
     })
@@ -853,6 +876,9 @@ pub unsafe extern "C" fn cbx_meta_change_password_v2(
 /// Recovery reset: the handle must be a session opened with the recovery key.
 /// The new password slot is rebuilt from the session VMK; `fail_count` is reset;
 /// recovery slot/salt, duress and delete are preserved.
+/// Ownership: the handle must be a recovery-key session (a password session is
+/// `BadSession`, 13) and the target meta must be the vault it was opened from
+/// (same `vault_id` and the same recovery slot it unwrapped, else `Corrupted`, 6).
 ///
 /// - v2 / downgrade-marked meta: `H` + `hw_slot` + `new_vault_id` are mandatory
 ///   (missing `H` -> 17); the result is a new H-bound v2 password slot.
@@ -905,10 +931,22 @@ pub unsafe extern "C" fn cbx_meta_reset_password(
         }
         // A hardware-less reset is the pure-v1 in-place fallback; a stray
         // new_vault_id is rejected by the library (Meta), never silently ignored.
-        let json = session::with_vmk(handle, |vmk| {
-            meta.reset_password(pair, new_pw, new_id, vmk)?;
-            meta.to_json()
-        })?;
+        let vault_id = meta.vault_id.clone();
+        let fp_pw = meta.slot_fingerprint(Origin::Password);
+        let fp_rec = meta.slot_fingerprint(Origin::Recovery);
+        let json = session::with_vmk_checked(
+            handle,
+            &vault_id,
+            |origin| match origin {
+                Origin::Password => fp_pw,
+                Origin::Recovery => fp_rec,
+            },
+            Some(Origin::Recovery),
+            |vmk| {
+                meta.reset_password(pair, new_pw, new_id, vmk)?;
+                meta.to_json()
+            },
+        )?;
         write_out(json.into_bytes().into_boxed_slice(), out_meta_ptr, out_meta_len);
         Ok(())
     })

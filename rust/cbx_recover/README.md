@@ -4,7 +4,7 @@
 
 核心直接复用密盾 App 的 Rust 内核 `../cbx_core`（`VaultMeta::unlock` / `unlock_with_recovery`、`index::decrypt_index`、`format::decrypt_object`），不是另写一套算法，因此与 App 的 CBBX v1 备份格式完全兼容。
 
-## 工具产物
+## 交付物
 
 | 文件 | 用途 |
 | --- | --- |
@@ -66,6 +66,7 @@ cbx-recover.exe decrypt <备份.cbbx> --out <新文件夹> [--recovery-key] [--s
 - 默认**恢复所有条目**（包括回收站，放在独立子目录）；`--exclude-recycled` 可跳过。
 - 相簿/收藏/备注不单独建副本，而是完整写入 `恢复清单.json`：含相簿、条目标题、收藏标记、备注、拍摄/导入时间、尺寸/时长、原相对路径、保存位置及 SHA-256 校验结果。
 - 输出目录必须是新文件夹或空文件夹，绝不覆盖已有文件；个别文件失败不会留下 `.cbx-part` 半成品，其余成功项照常恢复，失败原因写在清单 `failures` 中。
+- 图形界面解密过程中关闭窗口会安全取消：在当前条目处理完后停止，已完成文件保留、不残留 `.cbx-part`，恢复清单照常写出，`cancelled` 为 `true`（全部处理完则为 `false`）。
 - 未导入过任何数据的空库备份（只有 `vault.meta`、没有 `index.enc`）也能正常处理：恢复 0 项并生成清单。
 
 ## 安全说明
@@ -99,10 +100,10 @@ cargo build --release --offline --bin cbx-recover --bin cbx-recover-gui
 - `target/release/cbx-recover.exe`（命令行）
 - `target/release/cbx-recover-gui.exe`（图形界面）
 
-`examples/make_demo.rs` 是开发者用的演示备份生成器（用 `cbx_core` 生成的含 3 个条目/1 个相簿的合成测试备份），便于手工验证 GUI/CLI：
+`examples/make_demo.rs` 是开发者用的演示备份生成器（用真实 `cbx_core` 生成的含 3 个条目/1 个相簿的备份），便于手工验证 GUI/CLI：
 
 ```bash
-cargo run --release --offline --example make_demo -- <输出目录>/demo_backup.cbbx <可选的测试JPG路径>
+cargo run --release --offline --example make_demo -- ../../.workbuddy/demo_backup.cbbx <可选的真实JPG路径>
 ```
 
 演示口令/恢复密钥会在生成时打印（仅测试用，不要用于真实数据）。
@@ -113,4 +114,4 @@ cargo run --release --offline --example make_demo -- <输出目录>/demo_backup.
 - 备份格式：CBBX v1
 - 运行环境：Windows 10/11 x64；文件对话框使用系统原生控件，不依赖 WebView/.NET/Java。
 
-> 说明：本目录是独立工具 crate（`rust/cbx_recover`），不是 Flutter App 的一部分，版本号独立演进（当前 `1.0.0`）。构建与测试命令见上文；项目整体说明见 [根目录 README](../../README.md)。
+> 说明：本目录是独立工具 crate（`rust/cbx_recover`），不是 Flutter App 的一部分；App 的功能集已回退为 2.4.1 版本；由于 Android 不允许降级覆盖安装，版号已提升为 **2.6.0+22**（仅改版本号，重新封闭构建发布）。

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import '../bridge/saf_bridge.dart';
@@ -19,6 +20,7 @@ Future<ImportOutcome> importSafTree({
 }) async {
   final ImportOutcome out = ImportOutcome();
   Map<String, String> manifest = <String, String>{};
+  bool manifestInvalid = false;
   SafEntry? manifestEntry;
   for (final SafEntry e in entries) {
     if (e.fileName == 'manifest.sha256' &&
@@ -29,11 +31,27 @@ Future<ImportOutcome> importSafTree({
   }
   if (manifestEntry != null) {
     try {
-      manifest = ImportService.parseManifest(
-        String.fromCharCodes(await readFile(manifestEntry.uri)),
+      // 清单按 UTF-8 解码（严格模式）：非 UTF-8/损坏字节不得用 Latin-1 误读路径，
+      // 否则非 ASCII 路径会全部失配。
+      final String content = utf8.decode(
+        await readFile(manifestEntry.uri),
+        allowMalformed: false,
       );
-    } catch (_) {
+      manifest = ImportService.parseManifest(content);
+      if (manifest.isEmpty) {
+        // 清单存在但没有任何有效校验条目：不能退化成“无清单”而跳过 SHA-256 校验。
+        manifestInvalid = true;
+        out.errors.add(
+          'manifest.sha256 为空或无法解析：已隔离全部文件，未导入任何内容',
+        );
+      }
+    } catch (e) {
+      // 清单存在但读取/解码/解析失败：fail-closed，全部文件隔离且不读取/入库。
+      manifestInvalid = true;
       manifest = <String, String>{};
+      out.errors.add(
+        'manifest.sha256 读取或解析失败（$e）：已隔离全部文件，未导入任何内容',
+      );
     }
   }
   final List<SafEntry> files = entries
@@ -54,25 +72,28 @@ Future<ImportOutcome> importSafTree({
       ),
     );
     try {
+      final bool listed =
+          manifest.isNotEmpty &&
+          (manifest.containsKey(e.path) || manifest.containsKey(e.fileName));
+      // 清单不可用，或文件未被清单收录：直接隔离，不读取也不加密入库。
+      if (manifestInvalid || (manifest.isNotEmpty && !listed)) {
+        out.quarantined.add(e.path);
+        done++;
+        onProgress?.call(done, files.length);
+        onProgressDetail?.call(
+          ImportProgress(
+            phase: ImportPhase.reading,
+            total: files.length,
+            completed: done,
+          ),
+        );
+        continue;
+      }
       final String? expect = manifest.isNotEmpty
           ? (manifest[e.path] ?? manifest[e.fileName])
           : null;
       if (chunks != null) {
-        // 流式路径：清单未收录的文件直接隔离（无需读取）；
-        // 收录的文件流式入库后再按 SHA-256 比对，不符则清理产物并隔离。
-        if (manifest.isNotEmpty && expect == null) {
-          out.quarantined.add(e.path);
-          done++;
-          onProgress?.call(done, files.length);
-          onProgressDetail?.call(
-            ImportProgress(
-              phase: ImportPhase.reading,
-              total: files.length,
-              completed: done,
-            ),
-          );
-          continue;
-        }
+        // 流式路径：收录的文件流式入库后再按 SHA-256 比对，不符则清理产物并隔离。
         final Entry entry = await service.importStreamed(
           e.fileName,
           _chunkStream(

@@ -11,6 +11,8 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cbx_core::error::CbxError;
@@ -56,6 +58,46 @@ impl std::error::Error for RecoverError {}
 impl From<io::Error> for RecoverError {
     fn from(e: io::Error) -> Self {
         RecoverError::Io(e)
+    }
+}
+
+/// 恢复取消标志。可跨线程克隆：GUI 在收到关闭请求时调用 [`CancelToken::cancel`]，
+/// [`BackupPackage::decrypt_to_cancellable`] 会在每个条目开始前检查并停止，
+/// 已完成的文件与恢复清单仍会保留，当前条目的 `.cbx-part` 不会残留。
+#[derive(Clone, Default)]
+pub struct CancelToken {
+    flag: Arc<AtomicBool>,
+}
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.flag.store(true, Ordering::SeqCst);
+    }
+
+    /// 复用同一个 token 开始新一轮恢复前清除取消状态。
+    pub fn reset(&self) {
+        self.flag.store(false, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.flag.load(Ordering::SeqCst)
+    }
+}
+
+/// GUI 文本输入框的归一化策略（纯函数，便于单测）。
+pub mod input_policy {
+    /// 主密码 / 恢复密钥必须原样使用：首尾空格也属于口令（App 原样保存密码）。
+    pub fn secret_input(raw: &str) -> &str {
+        raw
+    }
+
+    /// 备份包、输出目录等路径输入忽略首尾空白。
+    pub fn path_input(raw: &str) -> &str {
+        raw.trim()
     }
 }
 
@@ -459,6 +501,21 @@ impl BackupPackage {
         options: &ExtractOptions,
         on_event: &mut dyn FnMut(RecoverEvent),
     ) -> Result<RecoveryReport, RecoverError> {
+        self.decrypt_to_cancellable(vmk, output_dir, options, &CancelToken::new(), on_event)
+    }
+
+    /// Same as [`BackupPackage::decrypt_to`], but stops at the next entry boundary
+    /// once `cancel` is set. Files already recovered are kept, no `.cbx-part` is
+    /// left behind, and the restore manifest is still written with
+    /// `cancelled: true` so the user can see what was completed.
+    pub fn decrypt_to_cancellable(
+        &self,
+        vmk: &Vmk,
+        output_dir: &Path,
+        options: &ExtractOptions,
+        cancel: &CancelToken,
+        on_event: &mut dyn FnMut(RecoverEvent),
+    ) -> Result<RecoveryReport, RecoverError> {
         let listing = self.list(vmk)?;
         prepare_output_dir(output_dir)?;
 
@@ -483,6 +540,7 @@ impl BackupPackage {
             recovered: 0,
             failed: 0,
             skipped: 0,
+            cancelled: false,
             files: Vec::new(),
             failures: Vec::new(),
             albums: listing.albums.clone(),
@@ -491,6 +549,12 @@ impl BackupPackage {
 
         for (zero_idx, entry) in listing.entries.iter().enumerate() {
             let ordinal = zero_idx + 1;
+            // 取消检查放在条目边界：当前条目要么已完整落盘并校验，要么已在
+            // recover_one 内失败并清理 .cbx-part，此时不会有临时明文残留。
+            if cancel.is_cancelled() {
+                report.cancelled = true;
+                break;
+            }
             if entry.recycled && !options.include_recycled {
                 report.skipped += 1;
                 on_event(RecoverEvent::EntryFinished {
@@ -705,6 +769,9 @@ pub struct RecoveryReport {
     pub recovered: usize,
     pub failed: usize,
     pub skipped: usize,
+    /// 用户/调用方在完成全部条目前请求取消；此时 recovered/failed/skipped
+    /// 只统计已经处理过的条目，其余条目未处理。
+    pub cancelled: bool,
     pub files: Vec<RecoveredFile>,
     pub failures: Vec<FailureInfo>,
     pub albums: Vec<AlbumInfo>,

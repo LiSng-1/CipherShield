@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/painting.dart' show PaintingBinding;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -14,6 +15,7 @@ import 'models.dart';
 import 'settings_provider.dart';
 import 'thumb_cache.dart';
 import 'vault_controller.dart';
+import 'veil_cache.dart';
 
 const int _dayMs = 86400000;
 
@@ -33,10 +35,22 @@ class LibraryState {
     required this.loaded,
     this.entries = const <Entry>[],
     this.albums = const <Album>[],
+    this.loadFailed = false,
+    this.error,
   });
   final bool loaded;
   final List<Entry> entries;
   final List<Album> albums;
+
+  /// `index.enc` 读取/解密/解析失败。为 true 时 [loaded] 也为 false：
+  /// 磁盘上的原索引保持原样，且控制器拒绝任何索引写回，等待用户恢复/重试。
+  final bool loadFailed;
+
+  /// 索引加载失败的原因（可展示给用户）；正常/未加载状态为 null。
+  final String? error;
+
+  /// 当前状态是否允许修改并写回索引（已加载成功、非失败态；仍需会话句柄）。
+  bool get writable => loaded && !loadFailed && error == null;
 
   List<Entry> get active => entries.where((e) => !e.recycled).toList();
   List<Entry> get recycled => entries.where((e) => e.recycled).toList();
@@ -46,24 +60,74 @@ class LibraryState {
   int get recycledBytes => recycled.fold(0, (s, e) => s + e.plainSize);
 }
 
+/// [LibraryController.purge] 的结果：索引已安全移除的条目数 +
+/// SecureErase 覆写删除的成功/失败明细（失败不得被当成彻底删除成功）。
+class LibraryPurgeResult {
+  const LibraryPurgeResult({
+    this.requested = 0,
+    this.removed = 0,
+    this.erasedObjects = 0,
+    this.erasedThumbs = 0,
+    this.failures = const <String>[],
+  });
+
+  /// 调用方请求删除的 id 数量。
+  final int requested;
+
+  /// 已从索引移除（并对索引落盘成功）的条目数量。
+  final int removed;
+
+  /// SecureErase 成功销毁的密文对象/缩略图数量。
+  final int erasedObjects;
+  final int erasedThumbs;
+
+  /// SecureErase 失败明细（为空才代表彻底销毁完成）。
+  final List<String> failures;
+
+  bool get ok => failures.isEmpty;
+}
+
 class LibraryController extends Notifier<LibraryState> {
   late CbxCore _core;
   bool get _isMobile => Platform.isAndroid || Platform.isIOS;
   int? _handle;
   String? _dirPath;
+  int _vaultEpoch = 0;
   final ThumbCache _thumbs = ThumbCache();
   final Map<String, Future<Uint8List?>> _thumbInflight =
       <String, Future<Uint8List?>>{};
   int _thumbEpoch = 0;
 
+  /// 可替换的覆写删除实现（默认 [SecureErase.eraseFile]；测试用于模拟失败）。
+  Future<SecureEraseResult> Function(File file) eraseFile =
+      SecureErase.eraseFile;
+
   /// 缩略图 LRU 当前占用字节（C11）。
   int get thumbCacheBytes => _thumbs.byteLength;
 
-  /// 清空缩略图内存缓存，并让在途异步加载结果失效（避免锁定/切库后旧密文回填）。
+  /// 清空缩略图/遮挡预览内存缓存，并让在途异步加载结果失效（避免锁定/切库后旧明文回填）。
   void _clearThumbCache() {
     _thumbs.clear();
     _thumbInflight.clear();
     _thumbEpoch++;
+    veilCache.clear();
+  }
+
+  /// 清空 Flutter 图片解码缓存（锁定/切库时避免旧明文解码结果残留进程内存）。
+  void _clearImageCache() {
+    try {
+      PaintingBinding.instance.imageCache
+        ..clear()
+        ..clearLiveImages();
+    } catch (_) {
+      // 未初始化 Flutter 绑定的纯 Dart 测试环境不存在图片缓存。
+    }
+  }
+
+  /// 锁定/切库/非解锁分支统一清空全部内存中的明文派生缓存。
+  void _clearMemoryCaches() {
+    _clearThumbCache();
+    _clearImageCache();
   }
 
   @override
@@ -98,6 +162,7 @@ class LibraryController extends Notifier<LibraryState> {
   }
 
   void _onVaultSync(VaultState v) {
+    _vaultEpoch++;
     if (v.phase == VaultPhase.unlocked && v.handle != null) {
       if (_handle != v.handle) _clearThumbCache();
       _handle = v.handle;
@@ -106,7 +171,7 @@ class LibraryController extends Notifier<LibraryState> {
       // 解锁后执行到期清理；无到期项时为零写零删除。
       unawaited(purgeExpiredRecycle());
     } else if (v.phase == VaultPhase.decoy) {
-      if (_handle != v.handle) _clearThumbCache();
+      _clearMemoryCaches();
       _handle = v.handle;
       _dirPath = _desktopDir(true);
       Directory(_dirPath!).createSync(recursive: true);
@@ -117,44 +182,63 @@ class LibraryController extends Notifier<LibraryState> {
       if (v.handle != null) unawaited(purgeExpiredRecycle());
     } else {
       _handle = null;
-      _clearThumbCache();
+      _clearMemoryCaches();
       state = const LibraryState(loaded: false);
     }
   }
 
   Future<void> _onVault(VaultState v) async {
+    // 每次保险库状态变化推进 epoch：异步加载/持久化期间若已锁定或切库，
+    // 旧结果不得写回 state（否则锁定后旧索引仍可被读/写，或旧的解锁态覆盖新会话）。
+    final int epoch = ++_vaultEpoch;
     if (v.phase == VaultPhase.unlocked && v.handle != null) {
-      if (_handle != v.handle) _clearThumbCache();
-      _handle = v.handle;
-      if (_isMobile) {
-        _dirPath = await _mobileDir(false);
-      } else {
-        _dirPath = _desktopDir(false);
-        Directory(_dirPath!).createSync(recursive: true);
-      }
-      state = await _loadAsync(v.handle!);
-      await purgeExpiredRecycle();
+      final int handle = v.handle!;
+      if (_handle != handle) _clearMemoryCaches();
+      final String dir = _isMobile
+          ? await _mobileDir(false)
+          : _desktopDir(false);
+      if (epoch != _vaultEpoch) return;
+      if (!_isMobile) Directory(dir).createSync(recursive: true);
+      _handle = handle;
+      _dirPath = dir;
+      final LibraryState loaded = await _loadAsync(handle);
+      if (epoch != _vaultEpoch || _handle != handle) return;
+      state = loaded;
+      if (!loaded.loadFailed) await purgeExpiredRecycle();
     } else if (v.phase == VaultPhase.decoy) {
-      if (_handle != v.handle) _clearThumbCache();
-      _handle = v.handle;
-      if (_isMobile) {
-        _dirPath = await _mobileDir(true);
+      final int? handle = v.handle;
+      _clearMemoryCaches();
+      final String dir = _isMobile
+          ? await _mobileDir(true)
+          : _desktopDir(true);
+      if (epoch != _vaultEpoch) return;
+      if (!_isMobile) Directory(dir).createSync(recursive: true);
+      _handle = handle;
+      _dirPath = dir;
+      if (handle == null) {
+        state = const LibraryState(loaded: true);
       } else {
-        _dirPath = _desktopDir(true);
-        Directory(_dirPath!).createSync(recursive: true);
+        final LibraryState loaded = await _loadAsync(handle);
+        if (epoch != _vaultEpoch || _handle != handle) return;
+        state = loaded;
+        if (!loaded.loadFailed) await purgeExpiredRecycle();
       }
-      state = v.handle == null
-          ? const LibraryState(loaded: true)
-          : await _loadAsync(v.handle!);
-      if (v.handle != null) await purgeExpiredRecycle();
     } else {
       _handle = null;
+      _clearMemoryCaches();
       state = const LibraryState(loaded: false);
     }
   }
 
   File _indexFile() => File(
     '${_dirPath ?? debugDesktopVaultRootOverride ?? '${Directory.systemTemp.path}/cipher_shield_test_vault'}/index.enc',
+  );
+
+  /// 读取/解密/解析失败时的显式失败态：不冒充“空库”，并以此拒绝任何写回。
+  LibraryState _loadFailureState(Object error) => LibraryState(
+    loaded: false,
+    loadFailed: true,
+    error: '索引读取失败：$error',
   );
 
   LibraryState _loadSync(int handle) {
@@ -170,8 +254,8 @@ class LibraryController extends Notifier<LibraryState> {
         entries: idx.entries,
         albums: idx.albums,
       );
-    } catch (_) {
-      return const LibraryState(loaded: true);
+    } catch (e) {
+      return _loadFailureState(e);
     }
   }
 
@@ -195,15 +279,34 @@ class LibraryController extends Notifier<LibraryState> {
         entries: idx.entries,
         albums: idx.albums,
       );
-    } catch (_) {
-      return const LibraryState(loaded: true);
+    } catch (e) {
+      return _loadFailureState(e);
+    }
+  }
+
+  /// 索引写回前置条件：必须有有效会话句柄、索引已成功加载且不处于失败态。
+  /// 不满足时直接抛 [StateError]（绝不静默 return 假装成功）。
+  void _ensureWritable() {
+    if (_handle == null) {
+      throw StateError('保险库未解锁：拒绝写入索引');
+    }
+    if (state.loadFailed || state.error != null) {
+      throw StateError(
+        '索引读取失败：拒绝写回以保护现有 index.enc${state.error == null ? '' : '（${state.error}）'}',
+      );
+    }
+    if (!state.loaded) {
+      throw StateError('索引尚未加载完成：拒绝写入索引');
     }
   }
 
   Future<void> _persist(LibraryState next) async {
-    final int? h = _handle;
-    // 真实库/独立诱饵库各自使用自己的 handle 与目录；没有会话句柄才不落盘。
-    if (h == null) return;
+    _ensureWritable();
+    if (next.loadFailed || next.error != null) {
+      throw StateError('拒绝把失败态索引写入磁盘');
+    }
+    final int h = _handle!;
+    // 真实库/独立诱饵库各自使用自己的 handle 与目录。
     final Uint8List plain = Uint8List.fromList(
       utf8.encode(
         jsonEncode(
@@ -236,10 +339,22 @@ class LibraryController extends Notifier<LibraryState> {
     }
   }
 
+  /// 先加密落盘、成功后才更新内存 state；写入期间若锁定/切库则不覆盖新会话状态。
+  Future<void> _commit(LibraryState next) async {
+    _ensureWritable();
+    final int epoch = _vaultEpoch;
+    final int? handle = _handle;
+    await _persist(next);
+    if (epoch != _vaultEpoch || handle != _handle) return;
+    state = next;
+  }
+
   /// 自动清理超过回收站保留期的项目（真实库/独立诱饵库都可执行）。
   /// 返回本次彻底删除的数量。无会话句柄的锁定态/旧版无库诱饵态返回 0。
   Future<int> purgeExpiredRecycle({int? nowMs}) async {
     if (_handle == null) return 0;
+    // 索引读取失败时 entries 为空，绝不能像空库一样继续任何清理/写回。
+    if (state.loadFailed || state.error != null || !state.loaded) return 0;
     final int days = ref.read(settingsProvider).recycleRetentionDays;
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final List<String> expired = state.entries
@@ -256,8 +371,8 @@ class LibraryController extends Notifier<LibraryState> {
         .toList();
     if (expired.isEmpty) return 0;
     try {
-      await purge(expired);
-      return expired.length;
+      final LibraryPurgeResult result = await purge(expired);
+      return result.removed;
     } catch (_) {
       // 自动清理失败不能影响解锁/打开设置；下次解锁仍会重试，条目不会丢失。
       return 0;
@@ -270,8 +385,7 @@ class LibraryController extends Notifier<LibraryState> {
       entries: entries,
       albums: state.albums,
     );
-    state = next;
-    await _persist(next);
+    await _commit(next);
   }
 
   Future<void> _updateAll(List<Entry> entries, List<Album> albums) async {
@@ -280,8 +394,7 @@ class LibraryController extends Notifier<LibraryState> {
       entries: entries,
       albums: albums,
     );
-    state = next;
-    await _persist(next);
+    await _commit(next);
   }
 
   /// 追加导入条目并持久化索引。
@@ -292,6 +405,7 @@ class LibraryController extends Notifier<LibraryState> {
   /// 重新加密落盘当前索引（用于导入后已入库条目的缩略图/尺寸被异步回填）。
   Future<void> persistCurrent() async {
     if (_handle == null) return;
+    _ensureWritable();
     await _persist(state);
   }
 
@@ -358,35 +472,104 @@ class LibraryController extends Notifier<LibraryState> {
     );
   }
 
-  /// 永久删除：先对密文对象/缩略图做 随机→零→随机 三遍覆写并 truncate/删除，
-  /// 再从索引移除条目。密文本身已加密；覆写在 Android 闪存上是 best-effort
-  /// （FTL 磨损均衡不保证同一物理块擦除），但可防普通文件恢复工具 carve 旧文件。
-  Future<void> purge(List<String> ids) async {
+  /// 永久删除：**先**把移除条目后的新索引加密落盘（失败则抛错中止，尚未销毁任何
+  /// 对象，条目仍完整可用）；**成功后再**对密文对象/缩略图做 随机→零→随机 三遍
+  /// 覆写并 truncate/删除，并逐文件检查 [SecureEraseResult] 的失败明细。
+  ///
+  /// 返回 [LibraryPurgeResult]：`ok == false` 时表示索引已移除但部分密文文件未能
+  /// 完成安全覆写（残留为孤儿密文，调用方应提示用户）。密文本身已加密；覆写在
+  /// Android 闪存上是 best-effort（FTL 磨损均衡不保证同一物理块擦除）。
+  Future<LibraryPurgeResult> purge(List<String> ids) async {
+    _ensureWritable();
     final Set<String> set = ids.toSet();
+    final List<Entry> targets = state.entries
+        .where((e) => set.contains(e.id))
+        .toList(growable: false);
+    if (targets.isEmpty) {
+      return LibraryPurgeResult(requested: ids.length);
+    }
+    final int epoch = _vaultEpoch;
+    final int? handle = _handle;
+    final List<Entry> remaining = state.entries
+        .where((e) => !set.contains(e.id))
+        .toList();
+    // 拷贝相簿对象：写盘失败时不能已经原地清掉内存里的封面绑定。
+    final List<Album> albums = state.albums.map((Album a) {
+      final String? cover = a.coverId;
+      return Album(
+        id: a.id,
+        name: a.name,
+        coverId: cover != null && set.contains(cover) ? null : cover,
+        order: a.order,
+      );
+    }).toList();
+    final LibraryState next = LibraryState(
+      loaded: true,
+      entries: remaining,
+      albums: albums,
+    );
+    // 1) 先持久化新索引；失败直接抛错，目标对象/缩略图一个都不动。
+    await _persist(next);
+    // 2) 索引已安全移除：更新内存状态（写入期间若锁定/切库则不用旧结果覆盖新会话）。
+    if (epoch == _vaultEpoch && handle == _handle) {
+      state = next;
+    }
+    // 3) 移出该条目的缩略图/遮挡预览内存缓存。
+    for (final Entry e in targets) {
+      _thumbs.remove(e.id);
+      veilCache.removeByEntry(e.id);
+    }
+    // 4) 最后销毁密文对象/缩略图，并如实收集 SecureErase 失败。
+    final List<String> failures = <String>[];
+    int erasedObjects = 0;
+    int erasedThumbs = 0;
     final String? dir = _dirPath;
-    for (final Entry e in state.entries.where((e) => set.contains(e.id))) {
-      if (dir != null) {
-        for (final String p in <String>[
-          '$dir/objects/${e.id}.cbox',
-          if (e.thumbRef != null) '$dir/thumbs/${e.thumbRef}.cbox',
-        ]) {
-          final File f = File(p);
-          if (f.existsSync()) {
-            await SecureErase.eraseFile(f);
+    if (dir != null) {
+      for (final Entry e in targets) {
+        final List<(String path, bool isObject)> files =
+            <(String path, bool isObject)>[
+              ('$dir/objects/${e.id}.cbox', true),
+              if (e.thumbRef != null)
+                ('$dir/thumbs/${e.thumbRef}.cbox', false),
+            ];
+        for (final (String path, bool isObject) in files) {
+          final File f = File(path);
+          try {
+            if (!await f.exists()) continue;
+            final SecureEraseResult r = await eraseFile(f);
+            if (!r.ok) {
+              failures.addAll(
+                r.failures.isEmpty
+                    ? <String>['$path: 覆写删除失败']
+                    : r.failures,
+              );
+            } else if (r.files > 0) {
+              if (isObject) {
+                erasedObjects++;
+              } else {
+                erasedThumbs++;
+              }
+            }
+          } catch (err) {
+            failures.add('$path: $err');
           }
         }
       }
     }
-    final List<Entry> remaining = state.entries
-        .where((e) => !set.contains(e.id))
-        .toList();
-    final List<Album> albums = state.albums.map((a) {
-      if (a.coverId != null && set.contains(a.coverId)) a.coverId = null;
-      return a;
-    }).toList();
-    await _updateAll(remaining, albums);
     unawaited(
-      SecurityLog.append('op_purge_entry', detail: '永久删除 ${ids.length} 个条目'),
+      SecurityLog.append(
+        'op_purge_entry',
+        detail:
+            '永久删除 ${targets.length} 个条目'
+            '${failures.isEmpty ? '' : '（覆写失败 ${failures.length} 项）'}',
+      ),
+    );
+    return LibraryPurgeResult(
+      requested: ids.length,
+      removed: targets.length,
+      erasedObjects: erasedObjects,
+      erasedThumbs: erasedThumbs,
+      failures: List<String>.unmodifiable(failures),
     );
   }
 
@@ -634,22 +817,40 @@ class LibraryController extends Notifier<LibraryState> {
     for (final Entry e in state.entries) {
       if (e.id != id) continue;
       if (e.playbackPositionMs == safe) return;
+      _ensureWritable();
+      final int previous = e.playbackPositionMs;
       e.playbackPositionMs = safe;
-      await _persist(state);
+      try {
+        await _persist(state);
+      } catch (_) {
+        e.playbackPositionMs = previous; // 落盘失败回滚内存，保持与磁盘一致
+        rethrow;
+      }
       return;
     }
   }
 
   /// 关闭「记忆播放位置」时清除所有已存续播点（不保留观看进度）。
   Future<void> clearPlaybackPositions() async {
-    bool changed = false;
-    for (final Entry e in state.entries) {
-      if (e.playbackPositionMs != 0) {
-        e.playbackPositionMs = 0;
-        changed = true;
-      }
+    final List<Entry> changed = state.entries
+        .where((Entry e) => e.playbackPositionMs != 0)
+        .toList();
+    if (changed.isEmpty) return;
+    _ensureWritable();
+    final List<int> previous = changed
+        .map((Entry e) => e.playbackPositionMs)
+        .toList();
+    for (final Entry e in changed) {
+      e.playbackPositionMs = 0;
     }
-    if (changed) await _persist(state);
+    try {
+      await _persist(state);
+    } catch (_) {
+      for (int i = 0; i < changed.length; i++) {
+        changed[i].playbackPositionMs = previous[i];
+      }
+      rethrow;
+    }
   }
 
   /// 解密对象原文（供查看器加载）。

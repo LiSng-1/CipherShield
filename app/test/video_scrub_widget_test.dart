@@ -6,7 +6,6 @@
 // 测试走真实 vault + 导入 + loopback（host FFI），仅替换平台播放器为 FakeVideoController。
 // 注意：desktop/测试环境的保险箱目录由 LibraryController._desktopDir 硬编码为
 // 每个用例独立的临时 vault 目录（见 support/isolated_vault_dir.dart，与其它
-// 测试文件同一隔离约定：setUp 生成唯一目录、tearDown 清理），
 // 本文件与其同款 setUp 清理；指定文件运行互不影响。
 
 import 'dart:async';
@@ -23,9 +22,9 @@ import 'package:cipher_shield/ui/widgets/precision_scrub_bar.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:video_player/video_player.dart';
 
 import 'support/isolated_vault_dir.dart';
+import 'package:video_player/video_player.dart';
 
 /// fake 播放器控制器：seek/play/pause 计数 + 可控 initialize/seek 完成时机。
 /// 不触碰平台通道；保持 playerId 未初始化，VideoPlayer 渲染占位（不建平台视图）。

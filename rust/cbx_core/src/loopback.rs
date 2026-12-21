@@ -22,15 +22,24 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 /// 单请求头上限（保护解析）。
 const MAX_REQ_HEAD: usize = 16384;
+/// 单服务并发连接上限：accept 后按原子计数占用名额，超限立刻关闭连接
+/// （不 spawn 线程、不读请求），防止空闲/慢速连接耗尽线程与内存。
+pub const MAX_CONCURRENT_CONNECTIONS: usize = 64;
+/// 单个请求头从首字节起的读取总时限：超时即关闭连接（防慢速 header 攻击）。
+pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(3);
+/// keep-alive 连接在相邻请求之间的空闲等待上限。
+pub const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// socket 写出超时（stop 会用 shutdown 立即唤醒阻塞中的写）。
+const WRITE_TIMEOUT: Duration = Duration::from_secs(20);
 /// 解密段缓存总字节上限：16 MiB。
 pub const SEG_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// 解密段缓存条目上限：16 段（默认 1 MiB 段时与字节上限一致）。
@@ -334,66 +343,224 @@ fn load_state(vmk: &[u8; 32], path: &str, mime: &str) -> Result<ObjState> {
 
 // ------------------------- 服务器生命周期 -------------------------
 
-struct ServerCtl {
+/// 连接统计（诊断/测试用）。
+#[derive(Clone, Copy, Debug)]
+pub struct ConnStats {
+    pub active: usize,
+    pub rejected: u64,
+    pub max: usize,
+}
+
+/// 一个服务的共享控制块：accept 线程与所有 handler 线程共用。
+struct ServerShared {
+    /// 停止位：stop 置位后 accept/handler 都不再产出数据。
     stop: Arc<AtomicBool>,
+    /// 活动连接名额（accept 抢占，handler 退出归还）。
+    active: AtomicUsize,
+    /// 超限被快速关闭的连接累计数。
+    rejected: AtomicU64,
+    /// 活动连接的唤醒副本：stop 时 shutdown 解除阻塞的 read/write。
+    conns: Mutex<HashMap<u64, TcpStream>>,
+    next_conn: AtomicU64,
+    /// handler 线程句柄（accept 线程追加；stop 先 join accept 再 join 它们）。
+    handlers: Mutex<Vec<std::thread::JoinHandle<()>>>,
+    /// accept 线程句柄。
+    accept: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl ServerShared {
+    fn new() -> Self {
+        Self {
+            stop: Arc::new(AtomicBool::new(false)),
+            active: AtomicUsize::new(0),
+            rejected: AtomicU64::new(0),
+            conns: Mutex::new(HashMap::new()),
+            next_conn: AtomicU64::new(0),
+            handlers: Mutex::new(Vec::new()),
+            accept: Mutex::new(None),
+        }
+    }
+}
+
+struct ServerCtl {
+    shared: Arc<ServerShared>,
     obj_id: u64,
+    session_id: u64,
 }
 
 static SERVERS: LazyLock<Mutex<HashMap<u16, ServerCtl>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 尝试占用一个连接名额（CAS 循环，超限返回 false）。
+fn try_acquire_slot(active: &AtomicUsize) -> bool {
+    let mut cur = active.load(Ordering::Acquire);
+    loop {
+        if cur >= MAX_CONCURRENT_CONNECTIONS {
+            return false;
+        }
+        match active.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return true,
+            Err(now) => cur = now,
+        }
+    }
+}
+
+/// handler 退出守卫：注销连接唤醒副本并归还并发名额。
+struct ConnGuard {
+    shared: Arc<ServerShared>,
+    id: u64,
+}
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.shared.conns.lock().unwrap().remove(&self.id);
+        self.shared.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn accept_loop(listener: TcpListener, st: Arc<ObjState>, token: String, shared: Arc<ServerShared>) {
+    // 阻塞 accept：无轮询睡眠，首请求零等待；stop() 以唤醒连接立即解除阻塞。
+    while !shared.stop.load(Ordering::Acquire) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                if shared.stop.load(Ordering::Acquire) {
+                    let _ = stream.shutdown(Shutdown::Both);
+                    break;
+                }
+                // 连接上限：超限立刻关闭，不 spawn 线程、不读请求。
+                if !try_acquire_slot(&shared.active) {
+                    shared.rejected.fetch_add(1, Ordering::Relaxed);
+                    let _ = stream.shutdown(Shutdown::Both);
+                    drop(stream);
+                    continue;
+                }
+                let id = shared.next_conn.fetch_add(1, Ordering::Relaxed);
+                // 唤醒副本：stop 时 shutdown 它即可中断该连接上的阻塞 read/write。
+                match stream.try_clone() {
+                    Ok(wake_copy) => {
+                        shared.conns.lock().unwrap().insert(id, wake_copy);
+                    }
+                    Err(_) => {
+                        shared.active.fetch_sub(1, Ordering::AcqRel);
+                        drop(stream);
+                        continue;
+                    }
+                }
+                let st = st.clone();
+                let tk = token.clone();
+                let sh = shared.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("cbx-loopback-conn".into())
+                    .spawn(move || {
+                        let _guard = ConnGuard { shared: sh.clone(), id };
+                        let stop = sh.stop.clone();
+                        let _ = handle_conn(stream, st, tk, stop);
+                    });
+                match spawned {
+                    Ok(h) => {
+                        let mut hs = shared.handlers.lock().unwrap();
+                        // 顺手回收早已结束的线程句柄，避免长寿命服务句柄无限累积。
+                        hs.retain(|h| !h.is_finished());
+                        hs.push(h);
+                    }
+                    Err(_) => {
+                        shared.conns.lock().unwrap().remove(&id);
+                        shared.active.fetch_sub(1, Ordering::AcqRel);
+                    }
+                }
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+}
 
 pub fn start(handle: u64, path: &str, mime: &str) -> Result<(u16, String)> {
     let st = crate::session::with_vmk(handle, |vmk| load_state(vmk.as_bytes(), path, mime))?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     let token = hex::encode(random_array::<16>()?);
-    let stop = Arc::new(AtomicBool::new(false));
-    SERVERS.lock().unwrap().insert(port, ServerCtl { stop: stop.clone(), obj_id: st.obj_id });
+    let obj_id = st.obj_id;
+    let shared = Arc::new(ServerShared::new());
     let st = Arc::new(st);
     let token2 = token.clone();
-    std::thread::spawn(move || {
-        // 阻塞 accept：无轮询睡眠，首请求零等待；stop() 以唤醒连接立即解除阻塞。
-        while !stop.load(Ordering::Relaxed) {
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    if stop.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let st = st.clone();
-                    let tk = token2.clone();
-                    let sf = stop.clone();
-                    std::thread::spawn(move || {
-                        let _ = handle_conn(stream, st, tk, sf);
-                    });
-                }
-                Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
-            }
-        }
-    });
+    let accept_shared = shared.clone();
+    let accept = std::thread::Builder::new()
+        .name("cbx-loopback-accept".into())
+        .spawn(move || accept_loop(listener, st, token2, accept_shared))
+        .map_err(CbxError::Io)?;
+    *shared.accept.lock().unwrap() = Some(accept);
+    SERVERS.lock().unwrap().insert(
+        port,
+        ServerCtl { shared: shared.clone(), obj_id, session_id: handle },
+    );
+    // 服务归属其会话：cbx_close / session::close 会停止该会话启动的全部服务。
+    if !crate::session::register_loopback(handle, port) {
+        // 会话在 start 过程中被并发关闭：立即停止刚启动的服务。
+        stop(port);
+        return Err(CbxError::BadSession);
+    }
     Ok((port, token))
 }
 
-/// 停止服务：置停止位、清零该对象的解密段缓存、唤醒 accept 线程并退出。
+/// 停止服务：置停止位、shutdown 唤醒全部在途连接、唤醒 accept 线程并 join
+/// accept 与所有 handler，最后清零该对象的解密段缓存返回。
+/// 返回后不会再有任何明文写出或回填全局段缓存。
 pub fn stop(port: u16) -> bool {
-    if let Some(ctl) = SERVERS.lock().unwrap().remove(&port) {
-        ctl.stop.store(true, Ordering::Relaxed);
-        // 服务停止：该对象驻留明文段立即清零（best-effort）。
-        let _ = cache_clear_object(ctl.obj_id);
-        wake(port);
-        true
-    } else {
-        false
+    let ctl = SERVERS.lock().unwrap().remove(&port);
+    match ctl {
+        Some(ctl) => {
+            stop_ctl(port, ctl);
+            true
+        }
+        None => false,
+    }
+}
+
+fn stop_ctl(port: u16, ctl: ServerCtl) {
+    ctl.shared.stop.store(true, Ordering::Release);
+    // 唤醒阻塞在 read/write 的 handler：shutdown 作用于共享同一 socket 的副本。
+    {
+        let conns = ctl.shared.conns.lock().unwrap();
+        for s in conns.values() {
+            let _ = s.shutdown(Shutdown::Both);
+        }
+    }
+    // 唤醒阻塞中的 accept（stop 后本地短连接入队即解除阻塞）。
+    wake(port);
+    // 先 join accept：此后不会再 spawn 新的 handler。
+    let accept = ctl.shared.accept.lock().unwrap().take();
+    if let Some(h) = accept {
+        let _ = h.join();
+    }
+    let handlers: Vec<_> = std::mem::take(&mut *ctl.shared.handlers.lock().unwrap());
+    for h in handlers {
+        let _ = h.join();
+    }
+    // join 完成后已无在途 handler：清理该对象的段缓存，停止后无明文回流。
+    let _ = cache_clear_object(ctl.obj_id);
+    if ctl.session_id != 0 {
+        crate::session::unregister_loopback(ctl.session_id, port);
     }
 }
 
 /// 停止全部服务并清空段缓存（best-effort 清零）。
 pub fn stop_all() {
-    let g: Vec<ServerCtl> = SERVERS.lock().unwrap().drain().map(|(_, v)| v).collect();
-    for ctl in g {
-        ctl.stop.store(true, Ordering::Relaxed);
-        let _ = cache_clear_object(ctl.obj_id);
+    let g: Vec<(u16, ServerCtl)> = SERVERS.lock().unwrap().drain().collect();
+    for (port, ctl) in g {
+        // 逐个置停止位、shutdown、唤醒 accept 并 join 线程，确保线程退出。
+        stop_ctl(port, ctl);
     }
     SEG_CACHE.lock().unwrap().clear_all();
+}
+
+/// 连接统计（诊断/测试用）：当前活动连接、累计拒绝数与并发上限。
+pub fn server_conn_stats(port: u16) -> Option<ConnStats> {
+    let shared = SERVERS.lock().unwrap().get(&port).map(|c| c.shared.clone())?;
+    Some(ConnStats {
+        active: shared.active.load(Ordering::Acquire),
+        rejected: shared.rejected.load(Ordering::Relaxed),
+        max: MAX_CONCURRENT_CONNECTIONS,
+    })
 }
 
 /// 指定端口服务器的对象缓存 id（诊断/测试用）。
@@ -419,19 +586,48 @@ enum ReqRead {
 
 /// 从连接/挂起缓冲中读出一个完整请求头（含 `\r\n\r\n`）；
 /// pipelining 剩余字节留在 `pending` 供下一请求使用。
-fn read_one_request(stream: &mut TcpStream, pending: &mut Vec<u8>) -> ReqRead {
+/// 首字节到达后整个请求头的读取总时限为 [`HEADER_READ_TIMEOUT`]；
+/// 请求之间的空闲等待上限为 [`IDLE_READ_TIMEOUT`]；`stop` 置位立即放弃。
+fn read_one_request(stream: &mut TcpStream, pending: &mut Vec<u8>, stop: &AtomicBool) -> ReqRead {
     let mut buf = [0u8; 1024];
+    let mut deadline: Option<Instant> = None;
     loop {
+        if stop.load(Ordering::Acquire) {
+            return ReqRead::Closed;
+        }
         if let Some(pos) = pending.windows(4).position(|w| w == b"\r\n\r\n") {
+            if pos + 4 > MAX_REQ_HEAD {
+                return ReqRead::TooLarge;
+            }
             let head: Vec<u8> = pending.drain(..pos + 4).collect();
             return ReqRead::Req(String::from_utf8_lossy(&head).into_owned());
         }
-        if pending.len() > MAX_REQ_HEAD {
+        if pending.len() >= MAX_REQ_HEAD {
             return ReqRead::TooLarge;
+        }
+        let now = Instant::now();
+        let wait = match deadline {
+            None => IDLE_READ_TIMEOUT,
+            Some(d) => {
+                if now >= d {
+                    return ReqRead::Closed;
+                }
+                (d - now).min(IDLE_READ_TIMEOUT)
+            }
+        };
+        if stream
+            .set_read_timeout(Some(wait.max(Duration::from_millis(1))))
+            .is_err()
+        {
+            return ReqRead::Closed;
         }
         match stream.read(&mut buf) {
             Ok(0) => return ReqRead::Closed,
             Ok(n) => {
+                if deadline.is_none() {
+                    // 首字节到达即启动整个请求头的总时限（防慢速滴水发送）。
+                    deadline = Some(Instant::now() + HEADER_READ_TIMEOUT);
+                }
                 pending.extend_from_slice(&buf[..n]);
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut => return ReqRead::Closed,
@@ -456,18 +652,21 @@ fn wants_keep_alive(version: &str, conn_hdr: &str) -> bool {
 }
 
 fn handle_conn(mut stream: TcpStream, st: Arc<ObjState>, token: String, stop: Arc<AtomicBool>) -> Result<()> {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(20)));
+    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+    if stop.load(Ordering::Acquire) {
+        let _ = stream.shutdown(Shutdown::Both);
+        return Ok(());
+    }
     let expect_path = format!("/{token}");
     let mut pending: Vec<u8> = Vec::new();
     // keep-alive 连接级文件句柄：miss 段时懒打开并复用（命中免 open+seek）。
     let mut file: Option<File> = None;
 
     loop {
-        if stop.load(Ordering::Relaxed) {
+        if stop.load(Ordering::Acquire) {
             break;
         }
-        let text = match read_one_request(&mut stream, &mut pending) {
+        let text = match read_one_request(&mut stream, &mut pending, &stop) {
             ReqRead::Req(t) => t,
             ReqRead::TooLarge => {
                 let _ = write_simple(&mut stream, 400, "Bad Request", b"", false);
@@ -475,6 +674,9 @@ fn handle_conn(mut stream: TcpStream, st: Arc<ObjState>, token: String, stop: Ar
             }
             ReqRead::Closed => break,
         };
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
         let mut lines = text.split("\r\n");
         let first = lines.next().unwrap_or("");
         let mut parts = first.split_whitespace();
@@ -500,10 +702,13 @@ fn handle_conn(mut stream: TcpStream, st: Arc<ObjState>, token: String, stop: Ar
                 range = parse_range(rest.trim(), st.manifest.size);
             }
         }
-        let keep = wants_keep_alive(version, &conn_hdr) && !stop.load(Ordering::Relaxed);
+        let keep = wants_keep_alive(version, &conn_hdr) && !stop.load(Ordering::Acquire);
         let conn_word = if keep { "keep-alive" } else { "close" };
 
         if method == "OPTIONS" {
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
             let head = format!(
                 "HTTP/1.1 204 No Content\r\nAllow: GET, HEAD, OPTIONS\r\nAccept-Ranges: bytes\r\nConnection: {conn_word}\r\n\r\n"
             );
@@ -549,6 +754,9 @@ fn handle_conn(mut stream: TcpStream, st: Arc<ObjState>, token: String, stop: Ar
             head.push_str(&format!("Content-Range: bytes {start}-{end}/{total}\r\n"));
         }
         head.push_str("\r\n");
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
         stream.write_all(head.as_bytes())?;
         if method == "HEAD" || len == 0 {
             let _ = stream.flush();
@@ -559,12 +767,18 @@ fn handle_conn(mut stream: TcpStream, st: Arc<ObjState>, token: String, stop: Ar
         }
 
         // 分段输出：命中段缓存免 open+seek+解密；miss 段按需解密并入缓存。
+        // 停止位一旦置位立即结束：不再解密/写出明文，也不回填全局段缓存。
         let seg = st.seg_size as u64;
         let first_seg = start / seg;
         let last_seg = end / seg;
         let cipher = Aes256Gcm::new_from_slice(&*st.dek).map_err(|_| CbxError::Corrupted)?;
         for i in first_seg..=last_seg {
-            let pt = segment_plain(&st, &mut file, &cipher, i)?;
+            if stop.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            let Some(pt) = segment_plain(&st, &mut file, &cipher, i, &stop)? else {
+                return Ok(());
+            };
             let plain_len = pt.len() as u64;
             let seg_start = i * seg;
             let lo = start.max(seg_start) - seg_start;
@@ -579,19 +793,28 @@ fn handle_conn(mut stream: TcpStream, st: Arc<ObjState>, token: String, stop: Ar
             break;
         }
     }
+    let _ = stream.shutdown(Shutdown::Both);
     Ok(())
 }
 
 /// 取一段明文：先查缓存（命中免 open+seek+解密），miss 时读盘解密并插入缓存。
 /// 返回 [`Zeroizing`] 包装的明文段副本（用毕即清零）；缓存内副本由缓存淘汰/停止时清零。
+/// 停止位已置位时返回 `Ok(None)`，且绝不再把解出的明文回填全局段缓存。
 fn segment_plain(
     st: &ObjState,
     file: &mut Option<File>,
     cipher: &Aes256Gcm,
     i: u64,
-) -> Result<Zeroizing<Vec<u8>>> {
+    stop: &AtomicBool,
+) -> Result<Option<Zeroizing<Vec<u8>>>> {
+    if stop.load(Ordering::Acquire) {
+        return Ok(None);
+    }
     if let Some(hit) = cache_get(st.obj_id, i) {
-        return Ok(Zeroizing::new(hit));
+        if stop.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        return Ok(Some(Zeroizing::new(hit)));
     }
     let total = st.manifest.size;
     let seg = st.seg_size as u64;
@@ -613,8 +836,12 @@ fn segment_plain(
     if pt.len() != plain_len {
         return Err(CbxError::Corrupted);
     }
+    if stop.load(Ordering::Acquire) {
+        // 停止后不再回填全局段缓存（明文随 Zeroizing 释放清零）。
+        return Ok(None);
+    }
     cache_insert(st.obj_id, i, pt.clone());
-    Ok(Zeroizing::new(pt))
+    Ok(Some(Zeroizing::new(pt)))
 }
 
 fn write_simple(stream: &mut TcpStream, code: u16, reason: &str, body: &[u8], keep: bool) -> std::io::Result<()> {

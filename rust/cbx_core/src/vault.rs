@@ -27,6 +27,7 @@ use crate::util::{ct_eq, random_array};
 use aes_gcm::aead::{Aead, Payload};
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 /// Legacy schema: v1 password slot + recovery slot (still what `create_vault` writes).
 pub const META_SCHEMA_V1: u32 = 1;
@@ -230,9 +231,12 @@ fn decode_slot(slot: &SealedSlot) -> Result<([u8; 12], Vec<u8>)> {
 
 fn decrypt_vmk(kek: &[u8; 32], nonce: &[u8; 12], ct: &[u8], aad: &[u8]) -> Result<Vmk> {
     let cipher = Aes256Gcm::new_from_slice(kek).map_err(|_| CbxError::BadPassword)?;
-    let vmk_bytes = cipher
-        .decrypt(Nonce::from_slice(nonce), Payload { msg: ct, aad })
-        .map_err(|_| CbxError::BadPassword)?;
+    // 解出的明文即 VMK：用 Zeroizing 托管，长度不符提前返回或函数结束时都清零。
+    let vmk_bytes = Zeroizing::new(
+        cipher
+            .decrypt(Nonce::from_slice(nonce), Payload { msg: ct, aad })
+            .map_err(|_| CbxError::BadPassword)?,
+    );
     if vmk_bytes.len() != 32 {
         return Err(CbxError::BadPassword);
     }
@@ -390,6 +394,8 @@ impl VaultMeta {
     /// - `schema == 2` requires a `v2-` vault id and a structurally valid `hardware_slot`.
     pub fn from_json(s: &str) -> Result<Self> {
         let m: VaultMeta = serde_json::from_str(s).map_err(|e| CbxError::Meta(e.to_string()))?;
+        // 解析入口即拒绝越界 KDF 参数（防离线 meta 篡改造成内存/CPU 拒绝服务）。
+        m.kdf_params().validate()?;
         m.validate_strict()?;
         Ok(m)
     }
@@ -397,13 +403,56 @@ impl VaultMeta {
     /// Lenient parser for recovery / shortcut / maintenance paths: serde must
     /// succeed and `schema` must be 1 or 2. The v2 marker and the hardware-slot
     /// shape are deliberately NOT checked here, so a damaged hardware slot can
-    /// never block delete/duress (`precheck`) or the recovery key.
+    /// never block delete/duress (`precheck`) or the recovery key. KDF bounds
+    /// are still enforced: every unlock path would have to run them anyway.
     pub fn from_json_lenient(s: &str) -> Result<Self> {
         let m: VaultMeta = serde_json::from_str(s).map_err(|e| CbxError::Meta(e.to_string()))?;
         if m.schema != META_SCHEMA_V1 && m.schema != META_SCHEMA_V2 {
             return Err(CbxError::Meta(format!("unsupported schema {}", m.schema)));
         }
+        m.kdf_params().validate()?;
         Ok(m)
+    }
+
+    /// 会话来源槽位指纹：SHA-256(域分隔 || 盐 || 槽位 nonce/ct)。
+    /// 只用于把一次会话绑定到它解封 VMK 的那个 `vault.meta` 槽位（不落盘）：
+    /// 目标 meta 仍含同一槽位，就说明其中的 VMK 正是该会话持有的 VMK。
+    /// 指纹不含 `vault_id`：旧版 v1 可能没有 `vault_id`，同一密封槽本身即可
+    /// 唯一证明 VMK 归属（盐/域分隔避免跨 v1/v2 密码槽混用）。
+    /// `origin` 决定取密码槽还是恢复槽。
+    pub fn slot_fingerprint(&self, origin: crate::session::Origin) -> Option<[u8; 32]> {
+        use sha2::{Digest, Sha256};
+        let v2_password = self.schema == META_SCHEMA_V2
+            || self.hardware_slot.is_some()
+            || is_v2_vault_id(&self.vault_id);
+        let (slot, salt, domain): (&SealedSlot, &str, &[u8]) = match origin {
+            crate::session::Origin::Recovery => (
+                self.recovery_slot.as_ref()?,
+                self.recovery_salt.as_deref()?,
+                b"cbx/vault/session-pin/recovery/v1",
+            ),
+            crate::session::Origin::Password if v2_password => (
+                &self.password_slot,
+                self.argon_salt.as_str(),
+                b"cbx/vault/session-pin/password-v2/v1",
+            ),
+            crate::session::Origin::Password => (
+                &self.password_slot,
+                self.argon_salt.as_str(),
+                b"cbx/vault/session-pin/password/v1",
+            ),
+        };
+        let mut h = Sha256::new();
+        h.update(domain);
+        for part in [
+            salt.as_bytes(),
+            slot.nonce.as_bytes(),
+            slot.ct.as_bytes(),
+        ] {
+            h.update((part.len() as u64).to_be_bytes());
+            h.update(part);
+        }
+        Some(h.finalize().into())
     }
 
     fn validate_strict(&self) -> Result<()> {

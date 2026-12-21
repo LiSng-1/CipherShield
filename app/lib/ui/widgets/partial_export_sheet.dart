@@ -11,6 +11,7 @@ import '../../data/library_controller.dart';
 import '../../data/models.dart';
 import '../../data/partial_export.dart';
 import '../../security/app_lock.dart';
+import '../../security/ime_guard.dart';
 import '../../security/password_policy.dart';
 import '../ds/ds_button.dart';
 import '../ds/ds_misc.dart';
@@ -20,7 +21,9 @@ import 'secret_field.dart';
 String _fmtBytes(int n) {
   if (n < 1024) return '$n B';
   if (n < 1024 * 1024) return '${(n / 1024).toStringAsFixed(1)} KB';
-  if (n < 1024 * 1024 * 1024) return '${(n / 1024 / 1024).toStringAsFixed(1)} MB';
+  if (n < 1024 * 1024 * 1024) {
+    return '${(n / 1024 / 1024).toStringAsFixed(1)} MB';
+  }
   return '${(n / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
 }
 
@@ -31,14 +34,33 @@ void _toast(BuildContext context, String text) {
     ..showSnackBar(SnackBar(content: Text(text)));
 }
 
+/// 保存位置选择器：返回目标 URI；返回 null 表示用户取消（不产生任何文件）。
+typedef PartialExportTargetPicker = Future<String?> Function({
+  required String fileName,
+  required String mime,
+});
+
+Future<String?> _safPartialExportTargetPicker({
+  required String fileName,
+  required String mime,
+}) => SafBridge.instance.createExportDocument(fileName: fileName, mime: mime);
+
 /// 部分自选加密导出入口（多选批量条「加密导出」）：
 /// 生物识别二次确认 → 设置**独立导出密码** → 系统保存位置选择 →
-/// 流式转加密打包 CBBX（AppLockGuard 全程防自动锁打断）。
+/// 流式转加密打包 CBBX。
+///
+/// 自动锁闸门（[AppLockGuard]）只覆盖进度弹层内真正的转加密/打包/写入目标
+/// I/O（见 `_PartialExportProgressSheetState._run`）：等待生物识别确认、导出
+/// 密码弹层、系统保存选择器、以及完成/失败结果展示期间都不持有闸门。
+///
+/// [pickTarget] 仅测试注入保存位置选择（模拟 Android SAF 选择/取消）；生产
+/// 不传，仅 Android 调用系统选择器，桌面/测试直接落本地导出目录。
 Future<void> showPartialExportSheet(
   BuildContext context,
   WidgetRef ref,
-  List<Entry> entries,
-) async {
+  List<Entry> entries, {
+  PartialExportTargetPicker? pickTarget,
+}) async {
   if (entries.isEmpty) return;
   final LibraryController lib = ref.read(libraryProvider.notifier);
   final int? handle = lib.currentHandle;
@@ -47,52 +69,51 @@ Future<void> showPartialExportSheet(
     _toast(context, '保险箱未解锁');
     return;
   }
-  await AppLockGuard.protectAsync(() async {
-    if (!await BiometricBridge.instance.confirmSensitive(
-      '确认加密导出 ${entries.length} 个文件？',
-    )) {
+  // 生物识别等待、导出密码弹层等待用户输入期间都不持有自动锁闸门。
+  if (!await BiometricBridge.instance.confirmSensitive(
+    '确认加密导出 ${entries.length} 个文件？',
+  )) {
+    if (context.mounted) _toast(context, '已取消导出');
+    return;
+  }
+  if (!context.mounted) return;
+  final String? password = await showDsSheet<String>(
+    context: context,
+    builder: (BuildContext ctx) => _ExportPasswordSheet(count: entries.length),
+  );
+  if (password == null || password.isEmpty) {
+    if (context.mounted) _toast(context, '已取消导出');
+    return;
+  }
+  if (!context.mounted) return;
+  // 先选保存位置（用户取消则不产生任何文件），再进入进度弹层。
+  // 系统保存选择器可能长时间等待用户操作：此阶段不持有自动锁闸门。
+  final String fileName =
+      'ciphershield_export_${DateTime.now().millisecondsSinceEpoch}.cbbx';
+  String? target;
+  if (pickTarget != null || Platform.isAndroid) {
+    target = await (pickTarget ?? _safPartialExportTargetPicker)(
+      fileName: fileName,
+      mime: kBackupExportMime,
+    );
+    if (target == null) {
       if (context.mounted) _toast(context, '已取消导出');
       return;
     }
-    if (!context.mounted) return;
-    final String? password = await showDsSheet<String>(
-      context: context,
-      builder: (BuildContext ctx) =>
-          _ExportPasswordSheet(count: entries.length),
-    );
-    if (password == null || password.isEmpty) {
-      if (context.mounted) _toast(context, '已取消导出');
-      return;
-    }
-    if (!context.mounted) return;
-    // 先选保存位置（用户取消则不产生任何文件），再进入进度弹层。
-    final String fileName =
-        'ciphershield_export_${DateTime.now().millisecondsSinceEpoch}.cbbx';
-    String? target;
-    if (Platform.isAndroid) {
-      target = await SafBridge.instance.createExportDocument(
-        fileName: fileName,
-        mime: kBackupExportMime,
-      );
-      if (target == null) {
-        if (context.mounted) _toast(context, '已取消导出');
-        return;
-      }
-    }
-    if (!context.mounted) return;
-    await showDsSheet<void>(
-      context: context,
-      builder: (BuildContext _) => _PartialExportProgressSheet(
-        entries: entries,
-        albums: ref.read(libraryProvider).albums,
-        sourceHandle: handle,
-        vaultDir: dir,
-        exportPassword: password,
-        fileName: fileName,
-        safTarget: target,
-      ),
-    );
-  });
+  }
+  if (!context.mounted) return;
+  await showDsSheet<void>(
+    context: context,
+    builder: (BuildContext _) => _PartialExportProgressSheet(
+      entries: entries,
+      albums: ref.read(libraryProvider).albums,
+      sourceHandle: handle,
+      vaultDir: dir,
+      exportPassword: password,
+      fileName: fileName,
+      safTarget: target,
+    ),
+  );
 }
 
 /// 导出密码弹层：独立密码（不等于主密码），与主保险箱密钥隔离。
@@ -153,12 +174,16 @@ class _ExportPasswordSheetState extends State<_ExportPasswordSheet> {
             ),
           ),
           const SizedBox(height: DsSpace.lg),
-          SecretField(controller: _pw, hint: '导出密码（至少 12 位）'),
+          ImeGuard(
+            child: SecretField(controller: _pw, hint: '导出密码（至少 12 位）'),
+          ),
           const SizedBox(height: DsSpace.md),
-          SecretField(
-            controller: _pw2,
-            hint: '再次输入导出密码',
-            onSubmitted: (_) => _submit(),
+          ImeGuard(
+            child: SecretField(
+              controller: _pw2,
+              hint: '再次输入导出密码',
+              onSubmitted: (_) => _submit(),
+            ),
           ),
           if (_error != null) ...[
             const SizedBox(height: DsSpace.sm),
@@ -226,71 +251,76 @@ class _PartialExportProgressSheetState
     final File tmp = File(
       '${Directory.systemTemp.path}/cbx_partial_${DateTime.now().millisecondsSinceEpoch}.cbbx',
     );
+    // 自动锁闸门只包住真正的转加密/打包/写入目标 I/O 临界区：进度弹层展示、
+    // 完成/失败结果展示（含等待用户点「完成」）都不占用闸门。protectAsync 的
+    // finally 保证成功、异常（含取消导出）路径都只释放一次、不泄漏。
     try {
-      await exportPartialEncrypted(
-        core: CbxCore.instance(),
-        sourceHandle: widget.sourceHandle,
-        vaultDir: widget.vaultDir,
-        selected: widget.entries,
-        albums: widget.albums,
-        exportPassword: widget.exportPassword,
-        output: tmp,
-        onProgress: (PartialExportProgress p) {
-          if (!mounted) return;
-          setState(() {
-            _value = p.totalBytes == 0
-                ? 0
-                : (p.writtenBytes / p.totalBytes).clamp(0.0, 1.0);
-            _status = switch (p.phase) {
-              PartialExportPhase.preparing => '准备导出…',
-              PartialExportPhase.transcoding =>
-                '正在加密打包 ${p.doneEntries + 1} / ${p.totalEntries}'
-                    '${p.currentName == null ? '' : '：${p.currentName}'}',
-              PartialExportPhase.packing => '正在写入加密包…',
-            };
-          });
-        },
-      );
-      if (!mounted) return;
-      setState(() {
-        _phase = _Phase.copy;
-        _status = '正在保存到目标位置…';
-        _value = 0;
-      });
-      if (widget.safTarget != null) {
-        // CBBX 需 seek 回填账目，先生成本地包再流式复制到 SAF 目标。
-        final int written = await copyBackupToSink(
-          backup: tmp,
-          sink: safBackupSink(widget.safTarget!),
-          onProgress: (int done, int total) {
+      await AppLockGuard.protectAsync(() async {
+        await exportPartialEncrypted(
+          core: CbxCore.instance(),
+          sourceHandle: widget.sourceHandle,
+          vaultDir: widget.vaultDir,
+          selected: widget.entries,
+          albums: widget.albums,
+          exportPassword: widget.exportPassword,
+          output: tmp,
+          onProgress: (PartialExportProgress p) {
             if (!mounted) return;
             setState(() {
-              _value = total == 0 ? 0 : (done / total).clamp(0.0, 1.0);
+              _value = p.totalBytes == 0
+                  ? 0
+                  : (p.writtenBytes / p.totalBytes).clamp(0.0, 1.0);
+              _status = switch (p.phase) {
+                PartialExportPhase.preparing => '准备导出…',
+                PartialExportPhase.transcoding =>
+                  '正在加密打包 ${p.doneEntries + 1} / ${p.totalEntries}'
+                      '${p.currentName == null ? '' : '：${p.currentName}'}',
+                PartialExportPhase.packing => '正在写入加密包…',
+              };
             });
           },
         );
-        _dest = describeBackupExportTarget(widget.safTarget!);
-        await tmp.delete();
         if (!mounted) return;
         setState(() {
-          _phase = _Phase.done;
-          _status = '导出完成：${_dest!}（${_fmtBytes(written)}）';
+          _phase = _Phase.copy;
+          _status = '正在保存到目标位置…';
+          _value = 0;
         });
-      } else {
-        // 桌面 / 测试：直接落到导出目录。
-        final Directory outDir = Directory(
-          '${Directory.systemTemp.path}/cipher_shield_exports',
-        );
-        await outDir.create(recursive: true);
-        final File dest = File('${outDir.path}/${widget.fileName}');
-        await tmp.rename(dest.path);
-        if (!mounted) return;
-        setState(() {
-          _phase = _Phase.done;
-          _dest = dest.path;
-          _status = '导出完成：${dest.path}（${_fmtBytes(dest.lengthSync())}）';
-        });
-      }
+        if (widget.safTarget != null) {
+          // CBBX 需 seek 回填账目，先生成本地包再流式复制到 SAF 目标。
+          final int written = await copyBackupToSink(
+            backup: tmp,
+            sink: safBackupSink(widget.safTarget!),
+            onProgress: (int done, int total) {
+              if (!mounted) return;
+              setState(() {
+                _value = total == 0 ? 0 : (done / total).clamp(0.0, 1.0);
+              });
+            },
+          );
+          _dest = describeBackupExportTarget(widget.safTarget!);
+          await tmp.delete();
+          if (!mounted) return;
+          setState(() {
+            _phase = _Phase.done;
+            _status = '导出完成：${_dest!}（${_fmtBytes(written)}）';
+          });
+        } else {
+          // 桌面 / 测试：直接落到导出目录。
+          final Directory outDir = Directory(
+            '${Directory.systemTemp.path}/cipher_shield_exports',
+          );
+          await outDir.create(recursive: true);
+          final File dest = File('${outDir.path}/${widget.fileName}');
+          await tmp.rename(dest.path);
+          if (!mounted) return;
+          setState(() {
+            _phase = _Phase.done;
+            _dest = dest.path;
+            _status = '导出完成：${dest.path}（${_fmtBytes(dest.lengthSync())}）';
+          });
+        }
+      });
     } catch (error) {
       try {
         if (await tmp.exists()) await tmp.delete();

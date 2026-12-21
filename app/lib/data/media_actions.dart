@@ -112,6 +112,57 @@ List<List<Entry>> groupSimilarImages(
   return groups.where((g) => g.length > 1).toList();
 }
 
+/// 条目"有效时间"（毫秒）：拍摄/内容时间（takenAt > 0）优先，否则回落导入时间。
+/// 一键清除的保留策略统一用它比较"最早"，避免混用两种时间口径。
+int entryEffectiveTime(Entry e) => e.takenAt > 0 ? e.takenAt : e.importedAt;
+
+/// 条目排序路径：库内相对路径，缺失时回退显示文件名（同时间时的字典序依据）。
+String entrySortPath(Entry e) => e.relPath ?? e.fileName;
+
+/// 一键清除——完全重复组的保留项：字节完全相同，保留**最早**时间的条目
+/// （时间口径见 [entryEffectiveTime]）；时间相同则保留路径字典序第一个。
+/// 空组无保留项，抛 [ArgumentError]。
+Entry pickExactKeeper(List<Entry> group) {
+  if (group.isEmpty) throw ArgumentError('pickExactKeeper: 组不能为空');
+  Entry best = group.first;
+  for (final Entry e in group.skip(1)) {
+    final int t = entryEffectiveTime(e);
+    final int bt = entryEffectiveTime(best);
+    if (t < bt ||
+        (t == bt && entrySortPath(e).compareTo(entrySortPath(best)) < 0)) {
+      best = e;
+    }
+  }
+  return best;
+}
+
+/// 一键清除——相似图片组的保留项：保留**分辨率最高**（width×height）的条目；
+/// 同分辨率保留最早时间（[entryEffectiveTime]）；再相同则路径字典序第一个。
+/// 空组无保留项，抛 [ArgumentError]。
+Entry pickSimilarKeeper(List<Entry> group) {
+  if (group.isEmpty) throw ArgumentError('pickSimilarKeeper: 组不能为空');
+  Entry best = group.first;
+  for (final Entry e in group.skip(1)) {
+    final int area = e.width * e.height;
+    final int barea = best.width * best.height;
+    final bool better;
+    if (area != barea) {
+      better = area > barea;
+    } else {
+      final int t = entryEffectiveTime(e);
+      final int bt = entryEffectiveTime(best);
+      better =
+          t < bt || (t == bt && entrySortPath(e).compareTo(entrySortPath(best)) < 0);
+    }
+    if (better) best = e;
+  }
+  return best;
+}
+
+/// 一键清除的移除目标：组内除保留项 [keeper] 外的全部条目（保留项永不进入）。
+List<Entry> bulkClearTargets(List<Entry> group, Entry keeper) =>
+    group.where((e) => e.id != keeper.id).toList();
+
 /// 导出目录：Android 使用应用外部目录 exports（无需权限）；桌面/测试使用临时目录。
 Future<Directory> resolveExportDir() async {
   Directory dir;

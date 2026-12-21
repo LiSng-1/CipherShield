@@ -12,9 +12,11 @@ import '../../data/backup_service.dart';
 import '../../data/settings_provider.dart';
 import '../../data/vault_controller.dart';
 import '../../security/app_lock.dart';
+import '../../security/ime_guard.dart';
 import '../../security/secure_erase.dart';
 import '../ds/ds_button.dart';
 import '../theme/ds_tokens.dart';
+import '../widgets/secret_field.dart';
 
 /// 整库备份 / 恢复页（B6/B7，CBBX v1）。
 /// 备份写到应用支持目录 `backups/<时间戳>.cbbx`；恢复会替换整个 vault 目录并强制回锁屏。
@@ -155,34 +157,11 @@ class _BackupPageState extends ConsumerState<BackupPage> {
   }
 
   /// 收集主密码用于生成「硬件解绑」备份 meta（备份仅由主密码保护）。
-  Future<String?> _askBackupPassword() async {
-    final TextEditingController c = TextEditingController();
-    try {
-      return await showDialog<String>(
-        context: context,
-        builder: (BuildContext ctx) => AlertDialog(
-          title: const Text('验证主密码'),
-          content: TextField(
-            controller: c,
-            obscureText: true,
-            autofocus: true,
-            decoration: const InputDecoration(hintText: '输入主密码，生成仅由主密码保护的备份'),
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('取消'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(c.text),
-              child: const Text('确认'),
-            ),
-          ],
-        ),
-      );
-    } finally {
-      c.dispose();
-    }
+  Future<String?> _askBackupPassword() {
+    return showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => const _BackupPasswordDialog(),
+    );
   }
 
   Future<void> _restore(File file) async {
@@ -236,6 +215,9 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       });
       // 重新加载 vault.meta：旧会话关闭 → 回锁屏，用备份对应的密码解锁。
       await ref.read(vaultControllerProvider.notifier).reloadFromDisk();
+      // 同设备恢复的 unbound meta 没有 meta_tag；本机别名仍在时立即补签，
+      // 避免首次解锁前被误判篡改、失败计数/锁定失效。
+      await ref.read(vaultControllerProvider.notifier).reconcileRestoredMeta();
       ref.read(stageProvider.notifier).go(AppStage.lock);
       if (!mounted) return;
       Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
@@ -285,32 +267,33 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       _status = '请选择导出保存位置…';
     });
     try {
-      await AppLockGuard.protectAsync(() async {
-        final BackupExportResult? result = await exportBackupFile(
-          backup: file,
-          onProgress: (int done, int total) {
-            if (!mounted) return;
-            final double p = total <= 0 ? 0 : done / total;
-            setState(
-              () => _status =
-                  '正在导出 ${(p * 100).toStringAsFixed(0)}%'
-                  '（${_fmt(done)} / ${_fmt(total)}）',
-            );
-          },
-        );
-        if (!mounted) return;
-        if (result == null) {
-          setState(() => _status = '已取消导出');
-          return;
-        }
-        final String dest = describeBackupExportTarget(result.target);
-        setState(
-          () => _status =
-              '导出完成：$dest（${_fmt(result.bytesWritten)}）\n'
-              '导出的副本在系统文件夹/云盘，清除应用数据不会影响它。',
-        );
-        _snack('备份已导出到：$dest');
-      });
+      // 注意：自动锁闸门（AppLockGuard）已由 exportBackupFile 内部只包住真正的
+      // 写文件 I/O 临界区；这里不能在外层再包一层，否则用户在系统保存位置选择器
+      // 停留期间会一直持有闸门，让自动锁定被无限延后。
+      final BackupExportResult? result = await exportBackupFile(
+        backup: file,
+        onProgress: (int done, int total) {
+          if (!mounted) return;
+          final double p = total <= 0 ? 0 : done / total;
+          setState(
+            () => _status =
+                '正在导出 ${(p * 100).toStringAsFixed(0)}%'
+                '（${_fmt(done)} / ${_fmt(total)}）',
+          );
+        },
+      );
+      if (!mounted) return;
+      if (result == null) {
+        setState(() => _status = '已取消导出');
+        return;
+      }
+      final String dest = describeBackupExportTarget(result.target);
+      setState(
+        () => _status =
+            '导出完成：$dest（${_fmt(result.bytesWritten)}）\n'
+            '导出的副本在系统文件夹/云盘，清除应用数据不会影响它。',
+      );
+      _snack('备份已导出到：$dest');
     } catch (e) {
       final String msg = e is BackupExportException ? e.message : '导出失败：$e';
       if (mounted) setState(() => _status = msg);
@@ -521,6 +504,65 @@ class _BackupPageState extends ConsumerState<BackupPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 主密码确认弹窗：与全 App 其它秘密输入一致，使用
+/// `ImeGuard + SecretField`（掩码、禁联想/学习/自动纠正、禁自动填充采集）。
+/// 控制器与焦点由本 State 持有，随弹窗路由真正销毁时释放。
+class _BackupPasswordDialog extends StatefulWidget {
+  const _BackupPasswordDialog();
+
+  @override
+  State<_BackupPasswordDialog> createState() => _BackupPasswordDialogState();
+}
+
+class _BackupPasswordDialogState extends State<_BackupPasswordDialog> {
+  final TextEditingController _controller = TextEditingController();
+  final FocusNode _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    // 保留原 TextField.autofocus 体验：SecretField 未暴露 autofocus，
+    // 用 FocusNode 在首帧后显式请求焦点（同 lock_page.dart）。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('验证主密码'),
+      content: ImeGuard(
+        child: SecretField(
+          key: const ValueKey('backup.masterPassword'),
+          controller: _controller,
+          focusNode: _focus,
+          hint: '输入主密码，生成仅由主密码保护的备份',
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => Navigator.of(context).pop(_controller.text),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: const Text('确认'),
+        ),
+      ],
     );
   }
 }

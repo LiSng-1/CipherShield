@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../bridge/cbx_core.dart';
+import '../bridge/security_bridge.dart';
 import '../security/account_deletion.dart';
 import '../security/fail_policy.dart';
 import '../security/hardware_key_store.dart';
@@ -17,6 +18,8 @@ import '../security/security_log.dart';
 import '../security/tamper_response.dart';
 import '../security/tamper_runtime.dart';
 import '../security/tamper_strike.dart';
+import '../security/unlock_throttle.dart';
+import '../security/vault_fail_guard.dart';
 import '../security/vault_meta_integrity.dart';
 import 'settings_provider.dart';
 
@@ -142,7 +145,7 @@ enum KdfTier {
   final String label;
 }
 
-/// 测试专用钩子（`flutter test` 宿主）：覆盖桌面分支的保险库根目录。
+/// 桌面测试用的保险箱根目录覆盖（测试隔离钩子）。
 ///
 /// 生产运行时恒为 `null`（无人赋值），桌面默认路径语义完全不变；
 /// 单测在 setUp 里为每个用例赋独立临时目录实现测试隔离，tearDown 复位为 `null`。
@@ -159,6 +162,16 @@ class VaultController extends Notifier<VaultState> {
   static const VaultMetaIntegrityService _integrity =
       VaultMetaIntegrityService();
   bool _integrityAlerted = false;
+
+  // ---- 失败计数/锁定旁路签名状态（vault_fail_guard.dart） ----
+  VaultFailGuardStore? _guardStore;
+  VaultFailGuardState _guard = VaultFailGuardState.empty;
+  bool _guardLoaded = false;
+  // 旁路状态代际：异步 load 若在期间已有更新的写入/重置/重新加载，则必须丢弃，
+  // 避免迟到的旧文件读取覆盖刚写入的计数清零/锁定闩锁。
+  int _guardEpoch = 0;
+  String? _integrityMetaCache;
+  VaultMetaIntegrity? _integrityCache;
 
   // ---- 失败/提示文案（§7.11；测试直接引用这些常量） ----
   static const String kErrBadPassword = '密码错误';
@@ -194,6 +207,16 @@ class VaultController extends Notifier<VaultState> {
     _dirPath = dir.path;
     final File f = File('${dir.path}/vault.meta');
     if (f.existsSync()) {
+      // 桌面/host 测试宿主：build() 必须同步返回，旁路签名状态异步加载完成后
+      // 触发一次状态刷新（生产 Android 在 _initAsync 中先加载再发布 locked 状态）。
+      Future<void>.microtask(() async {
+        await _ensureGuardLoaded();
+        try {
+          state = state.copyWith(metaJson: state.metaJson);
+        } catch (_) {
+          // 容器已销毁：忽略。
+        }
+      });
       return VaultState(
         phase: VaultPhase.locked,
         metaJson: f.readAsStringSync(),
@@ -308,11 +331,16 @@ class VaultController extends Notifier<VaultState> {
         unawaited(AccountDeletion.wipeEverything(support));
         return;
       }
+      // 先加载受保护的失败计数/锁定旁路状态并判定 meta_tag，再发布 locked 状态：
+      // 保证锁屏页第一次 build 就能看到正确的 isFailLocked/failCount。
+      await _reloadGuard();
       final File f = File('${dir.path}/vault.meta');
       if (await f.exists()) {
+        final String metaJson = await f.readAsString();
+        await _checkIntegrity(metaJson);
         state = VaultState(
           phase: VaultPhase.locked,
-          metaJson: await f.readAsString(),
+          metaJson: metaJson,
         );
       } else {
         state = const VaultState(phase: VaultPhase.noVault);
@@ -352,11 +380,26 @@ class VaultController extends Notifier<VaultState> {
   }
 
   Future<VaultMetaIntegrity> _checkIntegrity(String metaJson) async {
-    try {
-      return await _integrity.verify(metaJson);
-    } catch (_) {
-      return VaultMetaIntegrity.unavailable;
+    if (_integrityMetaCache == metaJson && _integrityCache != null) {
+      return _integrityCache!;
     }
+    VaultMetaIntegrity result;
+    try {
+      result = await _integrity.verify(metaJson);
+    } catch (_) {
+      result = VaultMetaIntegrity.unavailable;
+    }
+    _integrityMetaCache = metaJson;
+    _integrityCache = result;
+    return result;
+  }
+
+  /// meta 中的 fail_count / fail_locked 是否可作为锁定依据：
+  /// 仅当已判定当前 meta 的 meta_tag 为 mismatch 时视为不可信（篡改的文件不能
+  /// 单独把正确主密码挡在门外，也不能伪造高计数造成 DoS）；其余状态保持既有行为。
+  bool _metaTrustedForLock(String meta) {
+    if (_integrityMetaCache != meta) return true;
+    return _integrityCache != VaultMetaIntegrity.mismatch;
   }
 
   /// 标记异常只警告/记日志，绝不影响 Rust 的密码验证结果。
@@ -366,6 +409,175 @@ class VaultController extends Notifier<VaultState> {
     startupTamperWarning.value = '保险箱元数据完整性校验异常：文件可能被修改，已记录安全日志';
     unawaited(SecurityLog.append('meta_integrity_mismatch'));
   }
+
+  // ---- 失败计数/锁定的受保护旁路状态（vault_fail_guard.dart） ----
+  // 目的：meta_tag mismatch 时不能再次签名被篡改的 meta（防签名预言机），但失败
+  // 计数/锁定不能因此失效。旁路状态由 Keystore HMAC 保护，独立于 vault.meta；
+  // 锁定判定取两者计数的较大者，策略/阈值取「受保护绑定 vs 当前设置」的更严格者。
+
+  Future<VaultFailGuardStore> _ensureGuardStore() async {
+    final VaultFailGuardStore? existing = _guardStore;
+    if (existing != null) return existing;
+    final VaultFailGuardStore? injected = ref.read(vaultFailGuardStoreProvider);
+    if (injected != null) return _guardStore = injected;
+    Directory? support;
+    String? dir = _dirPath;
+    if (dir == null) {
+      try {
+        dir = (await _dirFuture!).path;
+      } catch (_) {
+        dir = null;
+      }
+    }
+    if (dir != null) support = Directory(dir).parent;
+    return _guardStore = await openVaultFailGuardStore(supportDir: support);
+  }
+
+  /// 首次使用/重载时读取旁路状态（永不抛异常；invalid/unavailable 回退为空状态，
+  /// 由 meta 中计数兜底，绝不因旁路状态异常而误销毁或阻断密码解锁）。
+  Future<void> _ensureGuardLoaded() async {
+    if (_guardLoaded) return;
+    final int epoch = _guardEpoch;
+    try {
+      final VaultFailGuardStore store = await _ensureGuardStore();
+      final VaultFailGuardLoad load = await store.load();
+      // 期间已有 write/reset/reload：丢弃过期的读取结果。
+      if (epoch != _guardEpoch) return;
+      _guard = load.kind == VaultFailGuardLoadKind.valid
+          ? load.state
+          : VaultFailGuardState.empty;
+      if (load.kind == VaultFailGuardLoadKind.invalid) {
+        unawaited(SecurityLog.append('vault_guard_invalid'));
+      }
+    } catch (_) {
+      if (epoch != _guardEpoch) return;
+      _guard = VaultFailGuardState.empty;
+    } finally {
+      if (epoch == _guardEpoch) _guardLoaded = true;
+    }
+  }
+
+  Future<void> _reloadGuard() async {
+    _guardEpoch++;
+    _guardLoaded = false;
+    await _ensureGuardLoaded();
+  }
+
+  Future<void> _persistGuard(VaultFailGuardState next) async {
+    try {
+      final VaultFailGuardStore store = await _ensureGuardStore();
+      final bool ok = await store.save(next);
+      if (!ok) unawaited(SecurityLog.append('vault_guard_save_failed'));
+    } catch (_) {
+      unawaited(SecurityLog.append('vault_guard_save_failed'));
+    }
+  }
+
+  /// 先更新内存态再尽力落盘：写失败不阻断本次会话的锁定语义。
+  Future<void> _saveGuard(VaultFailGuardState next) async {
+    _guardEpoch++;
+    _guard = next;
+    _guardLoaded = true;
+    await _persistGuard(next);
+  }
+
+  FailPolicy _currentFailPolicy() =>
+      failPolicyFrom(ref.read(settingsProvider).failPolicy);
+
+  int _currentFailThreshold() =>
+      clampFailPolicyThreshold(ref.read(settingsProvider).selfDestructThreshold);
+
+  int _currentFailDelayMs() =>
+      clampUnlockFailDelayMs(ref.read(settingsProvider).unlockFailDelayMs);
+
+  /// 生效失败策略/阈值/延迟 = 受保护绑定与当前（未签名）设置的更严格者：
+  /// - 同策略：取更小**正**阈值（0=关闭处置视为最宽松）；
+  /// - 不同策略：按处置强度 lockAndDestroy > lock > delayOnly 取更严格者。
+  /// - 失败重试延迟：取两者较大值（延迟越大 = 越严格）。
+  /// 因此篡改 settings.json 把策略改成 delayOnly、把阈值调大或把 delay 清零，
+  /// 都不能逃避旧绑定。
+  ({FailPolicy policy, int threshold, int delayMs}) _effectiveFailPolicy() {
+    final FailPolicy current = _currentFailPolicy();
+    final int currentThreshold = _currentFailThreshold();
+    final int currentDelay = _currentFailDelayMs();
+    if (!_guard.hasPolicyBinding) {
+      return (
+        policy: current,
+        threshold: currentThreshold,
+        delayMs: currentDelay,
+      );
+    }
+    final FailPolicy bound = _guard.policy;
+    final int boundThreshold = _guard.threshold;
+    final int delayMs = max(_guard.delayMs, currentDelay);
+    if (bound == current) {
+      final int threshold;
+      if (boundThreshold == 0) {
+        threshold = currentThreshold;
+      } else if (currentThreshold == 0) {
+        threshold = boundThreshold;
+      } else {
+        threshold = min(boundThreshold, currentThreshold);
+      }
+      return (policy: bound, threshold: threshold, delayMs: delayMs);
+    }
+    int rank(FailPolicy p) => switch (p) {
+      FailPolicy.delayOnly => 0,
+      FailPolicy.lock => 1,
+      FailPolicy.lockAndDestroy => 2,
+    };
+    return rank(bound) >= rank(current)
+        ? (policy: bound, threshold: boundThreshold, delayMs: delayMs)
+        : (policy: current, threshold: currentThreshold, delayMs: delayMs);
+  }
+
+  /// 生效的失败重试基础延迟（毫秒）：受保护绑定与当前未签名设置的较大者。
+  /// 锁屏页倒计时用它而不是直接读 settings，避免篡改 settings 缩短/取消失败延迟。
+  int get effectiveUnlockFailDelayMs => _effectiveFailPolicy().delayMs;
+
+  /// 生效的失败处置阈值：受保护绑定与当前未签名设置的更严格者。
+  int get effectiveFailThreshold => _effectiveFailPolicy().threshold;
+
+  /// 成功解锁/建库/恢复重置后：清零计数、解除闩锁、把当前设置绑定为可信基线。
+  Future<void> _resetGuardAfterSuccess() async {
+    await _saveGuard(
+      VaultFailGuardState(
+        failCount: 0,
+        locked: false,
+        policy: _currentFailPolicy(),
+        threshold: _currentFailThreshold(),
+        hasPolicyBinding: true,
+        delayMs: _currentFailDelayMs(),
+      ),
+    );
+  }
+
+  /// 解锁态 → 锁定态（主动/自动锁屏）：已认证会话内允许合法修改设置后立即生效，
+  /// 把当前设置刷新为新的绑定（计数/闩锁本就处于清零态）。
+  void _rebindGuardOnLock() {
+    _guardEpoch++;
+    final VaultFailGuardState next = VaultFailGuardState(
+      failCount: 0,
+      locked: false,
+      policy: _currentFailPolicy(),
+      threshold: _currentFailThreshold(),
+      hasPolicyBinding: true,
+      delayMs: _currentFailDelayMs(),
+    );
+    _guard = next;
+    _guardLoaded = true;
+    unawaited(_persistGuard(next));
+  }
+
+  /// 重 KDF 调用统一入口：Android/iOS 走 worker isolate（CbxCore.*Async），
+  /// 桌面/测试宿主默认保留同步调用（既有 FakeAsync widget 测试稳定）；
+  /// 专属测试可置 [debugForceAsyncKdf]=true 覆盖并验证异步接线。
+  bool get _useAsyncKdf => _isMobile || debugForceAsyncKdf;
+
+  Future<T> _kdf<T>(
+    Future<T> Function() asyncCall,
+    T Function() syncCall,
+  ) async => _useAsyncKdf ? await asyncCall() : syncCall();
 
   /// 独立诱饵保险箱目录：真实库目录同级的 `vault_decoy/`。
   /// 它拥有自己的随机 VMK、密码槽/索引/对象目录，使用胁迫密码单独派生密钥；
@@ -401,7 +613,10 @@ class VaultController extends Notifier<VaultState> {
       t = (kdf['t'] as num?)?.toInt() ?? t;
       p = (kdf['p'] as num?)?.toInt() ?? p;
     } catch (_) {}
-    final created = _core.createVault(duressPassword, mKib: mKib, t: t, p: p);
+    final created = await _kdf<({String metaJson, int handle})>(
+      () => _core.createVaultAsync(duressPassword, mKib: mKib, t: t, p: p),
+      () => _core.createVault(duressPassword, mKib: mKib, t: t, p: p),
+    );
     try {
       final File metaFile = File('${decoyDir.path}/vault.meta');
       final File tmp = File('${metaFile.path}.tmp');
@@ -426,7 +641,11 @@ class VaultController extends Notifier<VaultState> {
     final File f = File('$dir/vault.meta');
     if (f.existsSync()) {
       try {
-        return _core.unlock(await f.readAsString(), duressPassword);
+        final String decoyMeta = await f.readAsString();
+        return await _kdf<int>(
+          () => _core.unlockAsync(decoyMeta, duressPassword),
+          () => _core.unlock(decoyMeta, duressPassword),
+        );
       } on CbxException {
         // 不匹配/损坏：重建隔离库，绝不回退或解锁真实库。
       } catch (_) {}
@@ -503,16 +722,31 @@ class VaultController extends Notifier<VaultState> {
     // 桌面/既有测试默认 UnsupportedHardwareKeyStore → 原 v1 路径（语义/测试不变）。
     if (!_hardware.isSupported) {
       try {
-        final created = _core.createVault(
-          password,
-          mKib: tier.mKib,
-          t: tier.t,
-          p: tier.p,
+        final created = await _kdf<({String metaJson, int handle})>(
+          () => _core.createVaultAsync(
+            password,
+            mKib: tier.mKib,
+            t: tier.t,
+            p: tier.p,
+          ),
+          () => _core.createVault(
+            password,
+            mKib: tier.mKib,
+            t: tier.t,
+            p: tier.p,
+          ),
         );
-        final String metaWithRecovery = _core.addRecoverySlot(
-          created.handle,
-          created.metaJson,
-          recoveryKey,
+        final String metaWithRecovery = await _kdf<String>(
+          () => _core.addRecoverySlotAsync(
+            created.handle,
+            created.metaJson,
+            recoveryKey,
+          ),
+          () => _core.addRecoverySlot(
+            created.handle,
+            created.metaJson,
+            recoveryKey,
+          ),
         );
         final String sealed = await _sealAndWriteMeta(metaWithRecovery);
         // 新真实库不沿用旧真实库的诱饵库；旧诱饵对象/索引一并清理。
@@ -523,6 +757,7 @@ class VaultController extends Notifier<VaultState> {
           handle: created.handle,
           lastFailure: VaultFailureKind.none,
         );
+        await _resetGuardAfterSuccess();
       } catch (e) {
         state = state.copyWith(busy: false, lastError: e.toString());
         rethrow;
@@ -545,20 +780,39 @@ class VaultController extends Notifier<VaultState> {
         );
         throw StateError(kErrCreateHardware);
       }
-      final created = _core.createVaultV2(
-        password,
-        vaultId,
-        secret.h,
-        secret.slotJson,
-        mKib: tier.mKib,
-        t: tier.t,
-        p: tier.p,
+      final HardwareSecret sec = secret;
+      final created = await _kdf<({String metaJson, int handle})>(
+        () => _core.createVaultV2Async(
+          password,
+          vaultId,
+          sec.h,
+          sec.slotJson,
+          mKib: tier.mKib,
+          t: tier.t,
+          p: tier.p,
+        ),
+        () => _core.createVaultV2(
+          password,
+          vaultId,
+          sec.h,
+          sec.slotJson,
+          mKib: tier.mKib,
+          t: tier.t,
+          p: tier.p,
+        ),
       );
       handle = created.handle;
-      final String metaWithRecovery = _core.addRecoverySlot(
-        created.handle,
-        created.metaJson,
-        recoveryKey,
+      final String metaWithRecovery = await _kdf<String>(
+        () => _core.addRecoverySlotAsync(
+          created.handle,
+          created.metaJson,
+          recoveryKey,
+        ),
+        () => _core.addRecoverySlot(
+          created.handle,
+          created.metaJson,
+          recoveryKey,
+        ),
       );
       final String sealed = await _sealAndWriteMeta(metaWithRecovery);
       // 新真实库不沿用旧真实库的诱饵库；旧诱饵对象/索引一并清理。
@@ -570,6 +824,7 @@ class VaultController extends Notifier<VaultState> {
         handle: created.handle,
         lastFailure: VaultFailureKind.none,
       );
+      await _resetGuardAfterSuccess();
     } catch (e) {
       if (handle != null) _closeQuietly(handle);
       // createSecret 失败已写入友好文案；其它失败也不把底层异常直接展示到 UI。
@@ -612,17 +867,55 @@ class VaultController extends Notifier<VaultState> {
   Future<bool> unlock(String password) async {
     final String? meta = state.metaJson;
     if (meta == null) return false;
-    // 连续失败处置（锁定档）已锁定：正常主密码也不再校验/计数（防继续猜、防 Oracle），
-    // 只能走恢复密钥重置（recoverAndResetPassword）解除。
-    if (_failLockedNow(meta)) {
-      _setUnlockFailure(VaultFailureKind.locked, kErrLocked);
-      return false;
-    }
+    await _ensureGuardLoaded();
     state = state.copyWith(
       busy: true,
       clearError: true,
       lastFailure: VaultFailureKind.none,
     );
+    // (A) 纯 Rust 预检必须最先执行（v1/v2 均支持）：锁定态下也必须允许输入
+    // delete（触发销毁）/ duress（进入诱饵）逃生。主密码命中返回 None，不打开会话；
+    // 因此正常解锁不会因预检而重复主密码 KDF（预检只算 duress/delete verifier，
+    // 二者未设置时零 KDF）。预检结构错误按 meta 错误处理（不计数、不写盘）。
+    if (password.isNotEmpty) {
+      try {
+        await _kdf<void>(
+          () => _core.precheckPasswordAsync(meta, password),
+          () => _core.precheckPassword(meta, password),
+        );
+      } on CbxDelete {
+        // 删除密码：即便 H 缺失/损坏、即便账户已锁定也必须能命中；全量销毁真实库。
+        await _handleDeletePassword();
+        return true;
+      } on CbxDuress {
+        // 胁迫密码：即便 H 缺失/损坏、即便账户已锁定也必须能命中；只打开诱饵库。
+        final int? dh = await _openDecoyVault(password, meta);
+        state = VaultState(
+          phase: VaultPhase.decoy,
+          metaJson: meta,
+          handle: dh,
+          lastFailure: VaultFailureKind.none,
+        );
+        return true;
+      } on CbxHardwareMismatch {
+        _setUnlockFailure(VaultFailureKind.hardware, kErrHardwareInvalid);
+        unawaited(SecurityLog.append('unlock_hardware_mismatch'));
+        return false;
+      } on CbxException {
+        // precheck 的结构错误（宽松解析失败等）：按 meta 错误处理，不计数、不写盘。
+        _setUnlockFailure(VaultFailureKind.meta, kErrMeta);
+        return false;
+      }
+    }
+    // (B) 预检未命中：连续失败处置（锁定档）已锁定时，普通主密码直接拒绝，
+    // 不再解锁/计数（防继续猜、防 Oracle）；只能走恢复密钥重置解除。
+    // 先判定 meta_tag（纯完整性告警，不参与解密）：mismatch 时 meta 里的
+    // fail_count/fail_locked 不可信，锁定只看受保护的旁路状态。
+    await _checkIntegrity(meta);
+    if (_failLockedNow(meta)) {
+      _setUnlockFailure(VaultFailureKind.locked, kErrLocked);
+      return false;
+    }
     // 只有 schema==2 走硬件绑定路径；其余（schema==1、损坏/未知）交给 v1/Rust 的
     // 既有判定：旧库保持 v1 语义，v2 降级标记（schema1 + v2- id / hardware_slot）
     // 由 Rust 严格解析拒绝为 Meta，不会用 v1 KEK 探测。
@@ -637,7 +930,10 @@ class VaultController extends Notifier<VaultState> {
       _flagIntegrityMismatch();
     }
     try {
-      final int h = _core.unlock(meta, password);
+      final int h = await _kdf<int>(
+        () => _core.unlockAsync(meta, password),
+        () => _core.unlock(meta, password),
+      );
       // 成功解锁清零失败计数并补签/修复标记。正常情况（tag 有效且 count=0）
       // 不写盘、不轮换，只做了一次异步校验。
       String unlockedMeta = meta;
@@ -663,6 +959,7 @@ class VaultController extends Notifier<VaultState> {
       unawaited(
         SecurityLog.append('op_unlock_success', detail: '主密码解锁（v1 路径）'),
       );
+      await _resetGuardAfterSuccess();
       state = VaultState(
         phase: VaultPhase.unlocked,
         metaJson: unlockedMeta,
@@ -688,6 +985,11 @@ class VaultController extends Notifier<VaultState> {
     } on CbxBadPassword {
       await _handleBadPassword(meta, integrity);
       return false;
+    } on CbxHardwareMismatch {
+      // H 不匹配是硬件类失败：绝不按密码错误计数/锁定/销毁。
+      _setUnlockFailure(VaultFailureKind.hardware, kErrHardwareInvalid);
+      unawaited(SecurityLog.append('unlock_hardware_mismatch'));
+      return false;
     } on CbxException {
       // 结构/版本/降级标记等：不计数、不写盘、不进入诱饵；提示用恢复密钥恢复。
       _setUnlockFailure(VaultFailureKind.meta, kErrMeta);
@@ -695,30 +997,9 @@ class VaultController extends Notifier<VaultState> {
     }
   }
 
-  /// v2 解锁：先纯 Rust `precheck`（delete→duress，零 Keystore 调用），再取 H 并解 v2 槽。
+  /// v2 解锁：delete/duress 预检已在 [unlock] 最前面完成（锁定态也可逃生）；
+  /// 这里只做完整性告警 + 取 H + 解 v2 槽，不重复预检。
   Future<bool> _unlockV2(String meta, String password) async {
-    // (A) 快捷判定：必须在任何硬件操作（含 meta_tag 校验）之前。
-    try {
-      _core.precheckPassword(meta, password);
-    } on CbxDelete {
-      // 删除密码：即便 H 缺失/损坏也能命中；全量销毁真实主账号（见 docs/14）。
-      await _handleDeletePassword();
-      return true;
-    } on CbxDuress {
-      // 胁迫密码：即便 H 缺失/损坏也能命中；只打开 v1 诱饵库，真实槽绝不打开。
-      final int? dh = await _openDecoyVault(password, meta);
-      state = VaultState(
-        phase: VaultPhase.decoy,
-        metaJson: meta,
-        handle: dh,
-        lastFailure: VaultFailureKind.none,
-      );
-      return true;
-    } on CbxException {
-      // precheck 的结构错误（宽松解析失败等）：不计数、不进入诱饵、不写盘。
-      _setUnlockFailure(VaultFailureKind.meta, kErrMeta);
-      return false;
-    }
     // (B) 完整性校验（meta_tag；仅告警，不是解锁因子，失败不阻断）。
     final VaultMetaIntegrity integrity = await _checkIntegrity(meta);
     if (integrity == VaultMetaIntegrity.mismatch) {
@@ -751,7 +1032,10 @@ class VaultController extends Notifier<VaultState> {
       }
       // (D) Rust v2 解锁（只校验 v2 槽；不重复 duress/delete）。
       try {
-        final int h = _core.unlockV2(meta, password, hSecret);
+        final int h = await _kdf<int>(
+          () => _core.unlockV2Async(meta, password, hSecret!),
+          () => _core.unlockV2(meta, password, hSecret!),
+        );
         String unlockedMeta = meta;
         // 成功：清零 fail_count/补签（与 v1 相同语义；正常情况不写盘）。
         if (integrity != VaultMetaIntegrity.unavailable &&
@@ -770,6 +1054,7 @@ class VaultController extends Notifier<VaultState> {
         unawaited(
           SecurityLog.append('op_unlock_success', detail: '主密码解锁（v2 硬件绑定）'),
         );
+        await _resetGuardAfterSuccess();
         state = VaultState(
           phase: VaultPhase.unlocked,
           metaJson: unlockedMeta,
@@ -785,6 +1070,11 @@ class VaultController extends Notifier<VaultState> {
         _setUnlockFailure(VaultFailureKind.hardware, kErrHardwareMissing);
         unawaited(SecurityLog.append('unlock_hardware_unavailable'));
         return false;
+      } on CbxHardwareMismatch {
+        // H 不匹配（code 18）：硬件类失败，绝不按密码错误计数/锁定/销毁。
+        _setUnlockFailure(VaultFailureKind.hardware, kErrHardwareInvalid);
+        unawaited(SecurityLog.append('unlock_hardware_mismatch'));
+        return false;
       } on CbxException catch (e) {
         // 结构/降级/会话异常：不计数、不写盘。
         _setUnlockFailure(VaultFailureKind.meta, '解锁失败（${e.code}），请用恢复密钥恢复。');
@@ -795,54 +1085,81 @@ class VaultController extends Notifier<VaultState> {
     }
   }
 
-  /// 普通错误主密码（v1/v2 共用）：仅可信/absent 标记才持久化 fail_count，达阈值触发既有自毁。
+  /// 普通错误主密码（v1/v2 共用）：
+  /// - meta_tag 可信（valid/absent）时才把自增后的 fail_count 重新签名落盘；
+  /// - mismatch/unavailable 时绝不把被改过的 meta 交给 Keystore 签名（防签名预言机），
+  ///   但失败计数/锁定/策略绑定照常写入独立的受保护旁路状态 → 改 meta_tag /
+  ///   fail_count 无法逃避失败锁定；
+  /// - 生效策略/阈值 = 受保护绑定与当前（未签名）设置的更严格者。
   Future<void> _handleBadPassword(
     String meta,
     VaultMetaIntegrity integrity,
   ) async {
     unawaited(SecurityLog.append('unlock_failed'));
+    await _ensureGuardLoaded();
+    final Map<String, dynamic>? map = _metaMapOf(meta);
+    final int metaOld = (map?['fail_count'] as num?)?.toInt() ?? 0;
+    final bool metaTrusted =
+        integrity == VaultMetaIntegrity.valid ||
+        integrity == VaultMetaIntegrity.absent;
     String failedMeta = meta;
     // 完整性异常时绝不能把被改过的 meta 自增后再请 Keystore 签名（签名预言机）；
     // 只有当前标记可信（valid）或旧库首次标记（absent）才持久化失败次数。
-    if (integrity == VaultMetaIntegrity.valid ||
-        integrity == VaultMetaIntegrity.absent) {
+    if (metaTrusted) {
       try {
-        final Map<String, dynamic> map = Map<String, dynamic>.from(
+        final Map<String, dynamic> m = Map<String, dynamic>.from(
           jsonDecode(meta) as Map<String, dynamic>,
         );
-        final int old = (map['fail_count'] as num?)?.toInt() ?? 0;
-        map['fail_count'] = old + 1;
-        failedMeta = await _sealAndWriteMeta(jsonEncode(map));
+        m['fail_count'] = metaOld + 1;
+        failedMeta = await _sealAndWriteMeta(jsonEncode(m));
       } catch (_) {
         failedMeta = meta;
       }
     }
+    // 旁路受保护计数：meta 可信时取「meta 与旁路较大者」自增；meta 不可信时只信旁路。
+    final int base = metaTrusted
+        ? max(_guard.failCount, metaOld)
+        : _guard.failCount;
+    final int newCount = min(base + 1, kMaxVaultFailGuardCount);
+    // 连续失败处置（三档：受保护绑定/当前设置取更严格者）：
+    // - lock（默认/推荐）：达阈值 → 旁路持久化 locked 闩锁（meta 可信时同时写
+    //   签名保护的 `fail_locked`），主密码拒绝解锁、数据不销毁；
+    // - lockAndDestroy：达阈值 → crypto-shred 整库（旧「连续失败自毁」行为）；
+    // - delayOnly：不锁不毁，仅由解锁延迟累加减慢猜解。
+    final ({FailPolicy policy, int threshold, int delayMs}) eff =
+        _effectiveFailPolicy();
+    final bool reached = eff.threshold > 0 && newCount >= eff.threshold;
+    final VaultFailGuardState next = VaultFailGuardState(
+      failCount: newCount,
+      locked: _guard.locked || (eff.policy == FailPolicy.lock && reached),
+      policy: eff.policy,
+      threshold: eff.threshold,
+      hasPolicyBinding: true,
+      delayMs: eff.delayMs,
+    );
+    await _saveGuard(next);
     state = state.copyWith(
       busy: false,
       lastError: kErrBadPassword,
       lastFailure: VaultFailureKind.badPassword,
       metaJson: failedMeta,
     );
-    // 连续失败处置（三档：failPolicy + 处置阈值 selfDestructThreshold）：
-    // - lock（默认/推荐）：达阈值 → 写入签名保护的 `fail_locked` 锁定账户，
-    //   主密码拒绝解锁、数据不销毁（防"故意输错密码销毁数据"的 DoS）；
-    // - lockAndDestroy：达阈值 → crypto-shred 整库（旧「连续失败自毁」行为，
-    //   与 TamperStrike 的确凿类同一执行端）；
-    // - delayOnly：不锁不毁，仅由解锁延迟累加减慢猜解。
-    final FailPolicy policy = failPolicyFrom(
-      ref.read(settingsProvider).failPolicy,
-    );
-    final int threshold = ref.read(settingsProvider).selfDestructThreshold;
-    if (threshold > 0 && failCount >= threshold) {
-      switch (policy) {
+    if (reached) {
+      switch (eff.policy) {
         case FailPolicy.lock:
-          await _enterFailLocked(failedMeta);
+          if (metaTrusted) {
+            await _enterFailLocked(failedMeta);
+          } else {
+            // meta 不可信：绝不把被篡改的 meta 再签名（否则篡改会被"洗白"为有效
+            // meta_tag）。锁定语义已由旁路 locked 闩锁持久化承担。
+            unawaited(SecurityLog.append('unlock_fail_locked'));
+          }
         case FailPolicy.lockAndDestroy:
           await TamperResponse.destroy(
             TamperDecision(
               TamperAction.destroy,
-              signature: 'unlock_failures:$threshold',
-              strikes: threshold,
+              signature: 'unlock_failures:${eff.threshold}',
+              strikes: eff.threshold,
             ),
           );
           await reloadFromDisk();
@@ -863,13 +1180,25 @@ class VaultController extends Notifier<VaultState> {
     try {
       final String newVaultId = _core.generateVaultId();
       secret = await _hardware.createSecret(newVaultId);
-      final String migrated = _core.enableHardware(
-        handle,
-        meta,
-        password,
-        secret.h,
-        secret.slotJson,
-        newVaultId,
+      final Uint8List h = secret.h;
+      final String slotJson = secret.slotJson;
+      final String migrated = await _kdf<String>(
+        () => _core.enableHardwareAsync(
+          handle,
+          meta,
+          password,
+          h,
+          slotJson,
+          newVaultId,
+        ),
+        () => _core.enableHardware(
+          handle,
+          meta,
+          password,
+          h,
+          slotJson,
+          newVaultId,
+        ),
       );
       // 原子写：tmp+rename 成功前旧 v1 meta 不变；成功后不保留 v1 meta 备份。
       final String sealed = await _sealAndWriteMeta(migrated);
@@ -883,17 +1212,24 @@ class VaultController extends Notifier<VaultState> {
     }
   }
 
-  /// vault.meta 中记录的连续解锁失败次数（A2；体验层限速数据）。
+  /// 连续解锁失败次数 = meta 的 fail_count 与受保护旁路计数的较大者
+  /// （A2；体验层限速数据）。meta 被篡改/清零时仍以旁路计数为准。
   int get failCount {
     final String? meta = state.metaJson;
-    if (meta == null) return 0;
-    try {
-      final Object? decoded = jsonDecode(meta);
-      if (decoded is Map) return (decoded['fail_count'] as num?)?.toInt() ?? 0;
-    } catch (_) {
-      // 损坏的 meta 按 0 处理（真正解锁时由 Rust 报错）
+    int metaCount = 0;
+    // meta_tag mismatch 时 meta 里的计数不可信（可能是攻击者伪造的高值/清零），
+    // 只采用受保护的旁路计数。
+    if (meta != null && _metaTrustedForLock(meta)) {
+      try {
+        final Object? decoded = jsonDecode(meta);
+        if (decoded is Map) {
+          metaCount = (decoded['fail_count'] as num?)?.toInt() ?? 0;
+        }
+      } catch (_) {
+        // 损坏的 meta 按 0 处理（真正解锁时由 Rust 报错）
+      }
     }
-    return 0;
+    return max(metaCount, _guard.failCount);
   }
 
   /// 当前是否处于「连续失败锁定」态（UI 锁屏页据此展示锁定界面）。
@@ -902,22 +1238,29 @@ class VaultController extends Notifier<VaultState> {
     return meta != null && _failLockedNow(meta);
   }
 
-  /// 锁定态判定（双保险，防绕过）：
-  /// 1. meta 中签名保护的 `fail_locked == true` 显式标记（meta_tag canonical 覆盖，
-  ///    篡改/剥离会被完整性校验发现）；
-  /// 2. 推导兜底：锁定档 + `fail_count >= 处置阈值`（fail_count 同样在 meta_tag
-  ///    canonical 保护下）——即使标记字段被清掉，只要失败计数仍在即维持锁定。
-  /// 二者任一成立即锁定；清数据/卸载重装不会带来"数据仍在但锁定被绕过"的状态。
+  /// 锁定态判定（多重保险，防绕过）：
+  /// 1. meta 中 `fail_locked == true` 或受保护旁路状态的 `locked` 闩锁；
+  /// 2. 推导兜底：生效策略为 lock 且 `max(meta.fail_count, 旁路 failCount) >=
+  ///    生效阈值`——即使 fail_locked 字段/计数被清掉，只要旁路计数仍在即维持锁定。
+  /// 生效策略/阈值 = 旁路绑定（上次成功解锁/锁定时的可信快照）与当前设置的更严格者，
+  /// 因此篡改未签名的 settings.json 也不能把 lock 降级为 delayOnly 或调大阈值。
+  /// 注：拥有应用私有文件写权限的攻击者若同时删除旁路文件并篡改 meta，属于可检测的
+  /// 整体回滚（当前无硬件单调计数器可锚定），会在日志中留下 vault_guard_invalid 痕迹。
   bool _failLockedNow(String meta) {
     final Map<String, dynamic>? map = _metaMapOf(meta);
     if (map == null) return false;
-    if (map['fail_locked'] == true) return true;
-    final FailPolicy policy = failPolicyFrom(
-      ref.read(settingsProvider).failPolicy,
-    );
-    if (policy != FailPolicy.lock) return false;
-    final int threshold = ref.read(settingsProvider).selfDestructThreshold;
-    return threshold > 0 && failCount >= threshold;
+    // 旁路锁定闩锁由 Keystore HMAC 保护，始终可信。
+    if (_guard.locked) return true;
+    final bool metaTrusted = _metaTrustedForLock(meta);
+    if (metaTrusted && map['fail_locked'] == true) return true;
+    final ({FailPolicy policy, int threshold, int delayMs}) eff =
+        _effectiveFailPolicy();
+    if (eff.policy != FailPolicy.lock) return false;
+    final int metaCount = metaTrusted
+        ? ((map['fail_count'] as num?)?.toInt() ?? 0)
+        : 0;
+    final int count = max(metaCount, _guard.failCount);
+    return eff.threshold > 0 && count >= eff.threshold;
   }
 
   /// 锁定档达阈值：把 `fail_locked: true` 写入 meta 并签名落盘（受 meta_tag
@@ -984,9 +1327,16 @@ class VaultController extends Notifier<VaultState> {
           unawaited(SecurityLog.append('duress_hardware_${e.kind.name}'));
           return false;
         }
-        newMeta = _core.setDuressV2(meta, hSecret, password);
+        final Uint8List hs = hSecret;
+        newMeta = await _kdf<String>(
+          () => _core.setDuressV2Async(meta, hs, password),
+          () => _core.setDuressV2(meta, hs, password),
+        );
       } else {
-        newMeta = _core.setDuress(meta, password);
+        newMeta = await _kdf<String>(
+          () => _core.setDuressAsync(meta, password),
+          () => _core.setDuress(meta, password),
+        );
       }
       final String sealed = await _sealAndWriteMeta(newMeta);
       // 预先生成独立诱饵库，避免首次被胁迫解锁时再等待一次 KDF；更换胁迫密码
@@ -1006,6 +1356,13 @@ class VaultController extends Notifier<VaultState> {
       state = state.copyWith(
         busy: false,
         lastError: kErrHardwareUnavailable,
+        lastFailure: VaultFailureKind.hardware,
+      );
+      return false;
+    } on CbxHardwareMismatch {
+      state = state.copyWith(
+        busy: false,
+        lastError: kErrHardwareInvalid,
         lastFailure: VaultFailureKind.hardware,
       );
       return false;
@@ -1071,9 +1428,16 @@ class VaultController extends Notifier<VaultState> {
           unawaited(SecurityLog.append('delete_hardware_${e.kind.name}'));
           return false;
         }
-        newMeta = _core.setDeleteV2(meta, hSecret, password);
+        final Uint8List hs = hSecret;
+        newMeta = await _kdf<String>(
+          () => _core.setDeleteV2Async(meta, hs, password),
+          () => _core.setDeleteV2(meta, hs, password),
+        );
       } else {
-        newMeta = _core.setDelete(meta, password);
+        newMeta = await _kdf<String>(
+          () => _core.setDeleteAsync(meta, password),
+          () => _core.setDelete(meta, password),
+        );
       }
       final String sealed = await _sealAndWriteMeta(newMeta);
       state = state.copyWith(busy: false, metaJson: sealed);
@@ -1085,6 +1449,13 @@ class VaultController extends Notifier<VaultState> {
       state = state.copyWith(
         busy: false,
         lastError: kErrHardwareUnavailable,
+        lastFailure: VaultFailureKind.hardware,
+      );
+      return false;
+    } on CbxHardwareMismatch {
+      state = state.copyWith(
+        busy: false,
+        lastError: kErrHardwareInvalid,
         lastFailure: VaultFailureKind.hardware,
       );
       return false;
@@ -1172,7 +1543,10 @@ class VaultController extends Notifier<VaultState> {
       _flagIntegrityMismatch();
     }
     try {
-      final int h = _core.unlockWithRecovery(meta, recoveryKey);
+      final int h = await _kdf<int>(
+        () => _core.unlockWithRecoveryAsync(meta, recoveryKey),
+        () => _core.unlockWithRecovery(meta, recoveryKey),
+      );
       String unlockedMeta = meta;
       // 旧库补签或跨设备恢复后的标记重建；valid 且无需改动时不写盘。
       if (integrity == VaultMetaIntegrity.absent ||
@@ -1189,7 +1563,15 @@ class VaultController extends Notifier<VaultState> {
         handle: h,
         lastFailure: VaultFailureKind.none,
       );
+      await _resetGuardAfterSuccess();
       return true;
+    } on CbxHardwareMismatch {
+      state = state.copyWith(
+        busy: false,
+        lastError: kErrHardwareInvalid,
+        lastFailure: VaultFailureKind.hardware,
+      );
+      return false;
     } on CbxException catch (e) {
       state = state.copyWith(
         busy: false,
@@ -1228,7 +1610,10 @@ class VaultController extends Notifier<VaultState> {
     // 1) 先验恢复密钥（不碰 Keystore；v1/v2 均可恢复会话）。
     int? handle;
     try {
-      handle = _core.unlockWithRecovery(meta, recoveryKey);
+      handle = await _kdf<int>(
+        () => _core.unlockWithRecoveryAsync(meta, recoveryKey),
+        () => _core.unlockWithRecovery(meta, recoveryKey),
+      );
     } on CbxBadPassword {
       state = state.copyWith(
         busy: false,
@@ -1236,6 +1621,13 @@ class VaultController extends Notifier<VaultState> {
         lastFailure: VaultFailureKind.badPassword,
       );
       return RecoveryResetOutcome.invalidRecoveryKey;
+    } on CbxHardwareMismatch {
+      state = state.copyWith(
+        busy: false,
+        lastError: kErrHardwareInvalid,
+        lastFailure: VaultFailureKind.hardware,
+      );
+      return RecoveryResetOutcome.hardwareUnavailable;
     } on CbxException catch (e) {
       state = state.copyWith(
         busy: false,
@@ -1293,13 +1685,27 @@ class VaultController extends Notifier<VaultState> {
       }
       final String newMeta;
       try {
-        newMeta = _core.resetPassword(
-          handle,
-          meta,
-          newPassword,
-          hwSecret: hSecret,
-          hardwareSlotJson: secret?.slotJson,
-          newVaultId: secret != null ? targetVaultId : null,
+        final int resetHandle = handle;
+        final Uint8List? resetHw = hSecret;
+        final String? resetSlot = secret?.slotJson;
+        final String? resetVaultId = secret != null ? targetVaultId : null;
+        newMeta = await _kdf<String>(
+          () => _core.resetPasswordAsync(
+            resetHandle,
+            meta,
+            newPassword,
+            hwSecret: resetHw,
+            hardwareSlotJson: resetSlot,
+            newVaultId: resetVaultId,
+          ),
+          () => _core.resetPassword(
+            resetHandle,
+            meta,
+            newPassword,
+            hwSecret: resetHw,
+            hardwareSlotJson: resetSlot,
+            newVaultId: resetVaultId,
+          ),
         );
       } on CbxPolicyViolation {
         _closeQuietly(handle);
@@ -1316,6 +1722,15 @@ class VaultController extends Notifier<VaultState> {
         state = state.copyWith(
           busy: false,
           lastError: kErrHardwareMissing,
+          lastFailure: VaultFailureKind.hardware,
+        );
+        return RecoveryResetOutcome.hardwareUnavailable;
+      } on CbxHardwareMismatch {
+        _closeQuietly(handle);
+        handle = null;
+        state = state.copyWith(
+          busy: false,
+          lastError: kErrHardwareInvalid,
           lastFailure: VaultFailureKind.hardware,
         );
         return RecoveryResetOutcome.hardwareUnavailable;
@@ -1353,6 +1768,7 @@ class VaultController extends Notifier<VaultState> {
         lastFailure: VaultFailureKind.none,
       );
       handle = null; // 会话归 state 所有。
+      await _resetGuardAfterSuccess();
       if (wasLocked) {
         unawaited(SecurityLog.append('fail_lock_released'));
       }
@@ -1434,15 +1850,22 @@ class VaultController extends Notifier<VaultState> {
           );
           return false;
         }
-        newMeta = _core.changePasswordV2(
-          h,
-          meta,
-          hSecret,
-          oldPassword,
-          newPassword,
+        final Uint8List hs = hSecret;
+        newMeta = await _kdf<String>(
+          () => _core.changePasswordV2Async(
+            h,
+            meta,
+            hs,
+            oldPassword,
+            newPassword,
+          ),
+          () => _core.changePasswordV2(h, meta, hs, oldPassword, newPassword),
         );
       } else {
-        newMeta = _core.changePassword(h, meta, oldPassword, newPassword);
+        newMeta = await _kdf<String>(
+          () => _core.changePasswordAsync(h, meta, oldPassword, newPassword),
+          () => _core.changePassword(h, meta, oldPassword, newPassword),
+        );
       }
       final String sealed = await _sealAndWriteMeta(newMeta);
       state = state.copyWith(
@@ -1481,6 +1904,13 @@ class VaultController extends Notifier<VaultState> {
       state = state.copyWith(
         busy: false,
         lastError: kErrHardwareUnavailable,
+        lastFailure: VaultFailureKind.hardware,
+      );
+      return false;
+    } on CbxHardwareMismatch {
+      state = state.copyWith(
+        busy: false,
+        lastError: kErrHardwareInvalid,
         lastFailure: VaultFailureKind.hardware,
       );
       return false;
@@ -1547,11 +1977,15 @@ class VaultController extends Notifier<VaultState> {
           throw CbxHardwareRequired();
         }
       }
-      final String unbound = _core.exportUnboundMeta(
-        h,
-        meta,
-        password,
-        hwSecret: hSecret,
+      final Uint8List? hs = hSecret;
+      final String unbound = await _kdf<String>(
+        () => _core.exportUnboundMetaAsync(
+          h,
+          meta,
+          password,
+          hwSecret: hs,
+        ),
+        () => _core.exportUnboundMeta(h, meta, password, hwSecret: hs),
       );
       state = state.copyWith(busy: false);
       return unbound;
@@ -1572,12 +2006,63 @@ class VaultController extends Notifier<VaultState> {
 
   /// 关闭会话（Rust 侧 volatile 清零密钥）并回到锁定态。
   void lock() {
+    final bool wasUnlocked = state.phase == VaultPhase.unlocked;
     final int? h = state.handle;
     if (h != null) _core.close(h);
     final String? meta = state.metaJson;
     state = meta == null
         ? const VaultState(phase: VaultPhase.noVault)
         : VaultState(phase: VaultPhase.locked, metaJson: meta);
+    if (wasUnlocked) _rebindGuardOnLock();
+  }
+
+  /// 同设备「恢复备份」后修复 unbound meta 的完整性标记；在 [reloadFromDisk]
+  /// 之后、锁屏解锁前调用。精确签名：`Future<void> reconcileRestoredMeta()`。
+  ///
+  /// 生产备份（`exportUnboundMeta`）导出的 `vault.meta` 是 schema=1、无 `meta_tag`
+  /// 的解绑形态；同设备恢复时 Keystore 的 meta-integrity 别名仍在，
+  /// [VaultMetaIntegrityService.verify] 会把「无 tag 但别名存在」判为 mismatch。
+  /// 本方法仅在本机确有该别名、当前 meta 无 tag、且盘上内容与内存状态一致时，
+  /// 复用 [_sealAndWriteMeta]（Keystore 签名 + 原子写回 `vault.meta`）补签。
+  /// 不适用（无 meta / 已有 tag / 无别名 / 内容不一致 / 任何异常）一律 no-op，
+  /// 不抛异常；备份文件本身（unbound meta）从不被修改。
+  Future<void> reconcileRestoredMeta() async {
+    try {
+      final String? meta = state.metaJson;
+      if (meta == null) return;
+      final Map<String, dynamic>? map = _metaMapOf(meta);
+      if (map == null) return;
+      final Object? rawTag = map['meta_tag'];
+      if (rawTag is String && rawTag.isNotEmpty) return;
+      final bool? hasKey = await SecurityBridge.instance.hasMetaIntegrityKey();
+      if (hasKey != true) return;
+      // 只在本机盘上的 meta 仍是内存中这一份时才写回，避免覆盖并发更新/恢复失败。
+      final String? disk = await _readMetaFromDisk();
+      if (disk != meta) return;
+      final String sealed = await _sealAndWriteMeta(meta);
+      if (state.metaJson == meta) {
+        state = state.copyWith(metaJson: sealed);
+      }
+    } catch (_) {
+      // 不适用或落盘失败：no-op（不抛异常、不改变当前解锁流程）。
+    }
+  }
+
+  Future<String?> _readMetaFromDisk() async {
+    try {
+      String? dir = _dirPath;
+      if (dir == null) {
+        final Future<Directory>? pending = _dirFuture;
+        if (pending == null) return null;
+        dir = (await pending).path;
+        _dirPath = dir;
+      }
+      final File f = File('$dir/vault.meta');
+      if (!await f.exists()) return null;
+      return await f.readAsString();
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 重新从磁盘读取 vault.meta（备份恢复后 / 销毁后）：关闭旧会话并回到 locked / noVault。
@@ -1594,19 +2079,27 @@ class VaultController extends Notifier<VaultState> {
           debugDesktopVaultRootOverride ??
           '${Directory.systemTemp.path}/cipher_shield_test_vault';
       final File f = File('$path/vault.meta');
-      state = f.existsSync()
-          ? VaultState(phase: VaultPhase.locked, metaJson: f.readAsStringSync())
-          : const VaultState(phase: VaultPhase.noVault);
+      await _reloadGuard();
+      if (f.existsSync()) {
+        final String metaJson = f.readAsStringSync();
+        await _checkIntegrity(metaJson);
+        state = VaultState(phase: VaultPhase.locked, metaJson: metaJson);
+      } else {
+        state = const VaultState(phase: VaultPhase.noVault);
+      }
       return;
     }
     try {
       final String dir = _dirPath ?? (await _dirFuture!).path;
       _dirPath = dir;
       final File f = File('$dir/vault.meta');
+      await _reloadGuard();
       if (await f.exists()) {
+        final String metaJson = await f.readAsString();
+        await _checkIntegrity(metaJson);
         state = VaultState(
           phase: VaultPhase.locked,
-          metaJson: await f.readAsString(),
+          metaJson: metaJson,
         );
       } else {
         state = const VaultState(phase: VaultPhase.noVault);
@@ -1639,3 +2132,12 @@ String? validatePasswordChange({
 
 final NotifierProvider<VaultController, VaultState> vaultControllerProvider =
     NotifierProvider<VaultController, VaultState>(VaultController.new);
+
+/// 失败计数/锁定旁路状态存储注入点（默认 null → Android 用 Keystore-HMAC 文件，
+/// 其它宿主用内存实现）。专属测试可 override 为 FileVaultFailGuardStore + fake signer。
+final Provider<VaultFailGuardStore?> vaultFailGuardStoreProvider =
+    Provider<VaultFailGuardStore?>((ref) => null);
+
+/// 测试专用：为 true 时桌面/测试宿主也走 `CbxCore.*Async`（worker isolate）路径，
+/// 用于验证生产 Android 的异步 KDF 接线。生产请保持 false。
+bool debugForceAsyncKdf = false;

@@ -8,11 +8,13 @@ import '../../data/app_settings.dart';
 import '../../data/library_controller.dart';
 import '../../data/settings_provider.dart';
 import '../../data/vault_controller.dart';
+import '../../data/version.g.dart';
 import '../ds/ds_card.dart';
 import '../ds/ds_list_tile.dart';
 import '../ds/ds_misc.dart';
 import '../theme/app_transition.dart';
 import '../theme/ds_tokens.dart';
+import '../widgets/capsule_editor_sheet.dart';
 import '../widgets/change_password_sheet.dart';
 import '../widgets/preview_veil.dart';
 import '../widgets/settings_sheet.dart';
@@ -347,6 +349,20 @@ class AppearanceSettingsPage extends ConsumerWidget {
                   ),
                 ),
               ),
+            ),
+          ],
+        ),
+        const SizedBox(height: DsSpace.xl),
+        // 相册分类胶囊管理入口（docs/18 §5.1）：与长按胶囊打开的是同一面板。
+        DsSection(
+          title: '相册分类',
+          children: <Widget>[
+            DsListTile(
+              key: const ValueKey('appearance.capsules'),
+              icon: Icons.sell_outlined,
+              title: '分类胶囊管理',
+              subtitle: '显示/隐藏预设 · 排序 · 新建自定义筛选胶囊',
+              onTap: () => showCapsuleEditorSheet(context),
             ),
           ],
         ),
@@ -910,7 +926,8 @@ class DataSettingsPage extends ConsumerWidget {
 class AboutSettingsPage extends StatelessWidget {
   const AboutSettingsPage({super.key});
 
-  static const String appVersion = '2.1.0';
+  /// 与 pubspec.yaml 同步（tools/gen-version.py 生成 version.g.dart，勿手改）。
+  static const String appVersion = kAppVersionName;
 
   @override
   Widget build(BuildContext context) {

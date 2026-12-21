@@ -5,8 +5,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
 import '../../bridge/security_posture_bridge.dart';
-import '../../data/app_settings.dart';
-import '../../data/settings_provider.dart';
 import '../../data/vault_controller.dart';
 import '../../security/ime_guard.dart';
 import '../../security/unlock_throttle.dart';
@@ -54,12 +52,15 @@ class _LockPageState extends ConsumerState<LockPage>
   /// 解锁失败递增延迟（v2，联动处置次数）：前 1–3 次等长、其后递增，
   /// 处置次数少则陡升、多则稀疏；封顶随处置次数联动（见 [unlockRetryDelayMs]）。
   int _failDelayMs() {
-    final AppSettings st = ref.read(settingsProvider);
-    final int failCount = ref.read(vaultControllerProvider.notifier).failCount;
+    final VaultController ctl = ref.read(
+      vaultControllerProvider.notifier,
+    );
     return unlockRetryDelayMs(
-      baseDelayMs: st.unlockFailDelayMs,
-      failCount: failCount,
-      threshold: st.selfDestructThreshold,
+      // 用受保护绑定与当前设置的更严格者（而不是直接读未签名的 settings.json），
+      // 篡改 unlockFailDelayMs / threshold 不能缩短失败重试延迟。
+      baseDelayMs: ctl.effectiveUnlockFailDelayMs,
+      failCount: ctl.failCount,
+      threshold: ctl.effectiveFailThreshold,
     );
   }
 
@@ -128,7 +129,13 @@ class _LockPageState extends ConsumerState<LockPage>
 
   Future<void> _unlock() async {
     if (ref.read(vaultControllerProvider).busy) return;
-    if (_retrySeconds > 0) return;
+    final bool failLocked = ref
+        .read(vaultControllerProvider.notifier)
+        .isFailLocked;
+    // 失败锁定态下仍允许提交：delete/duress 是逃生密码，必须能触发销毁/诱饵；
+    // 普通主密码由 controller 预检未命中后直接返回 locked（不计数/不解锁）。
+    // 倒计时只限制未锁定时的密码重试，不能挡住锁定态的逃生入口。
+    if (!failLocked && _retrySeconds > 0) return;
     final String password = _ctrl.text;
     if (password.isEmpty) return;
     final bool ok = await ref
@@ -365,8 +372,8 @@ class _LockPageState extends ConsumerState<LockPage>
                               child: SecretField(
                                 key: const ValueKey('secret.lock'),
                                 controller: _ctrl,
-                                hint: locked ? '账户已锁定，请用恢复密钥重置' : '请输入主密码',
-                                enabled: !locked,
+                                // 失败锁定态输入仍保持可用（delete/duress 逃生路径）。
+                                hint: '请输入主密码',
                                 // 选择/复制菜单由 SecretField 默认按 obscure 关闭。
                                 focusNode: _focus,
                                 textInputAction: TextInputAction.done,
@@ -406,7 +413,9 @@ class _LockPageState extends ConsumerState<LockPage>
                         label: '解锁',
                         icon: Icons.lock_open_rounded,
                         loading: busy,
-                        onPressed: busy || wait > 0 || locked ? null : _unlock,
+                        // 锁定态也允许提交（delete/duress 逃生）；普通密码由 controller
+                        // 返回 locked 错误。倒计时仅在未锁定时限制重试。
+                        onPressed: busy || (!locked && wait > 0) ? null : _unlock,
                       ),
                       const SizedBox(height: DsSpace.xs),
                       if (locked) ...<Widget>[

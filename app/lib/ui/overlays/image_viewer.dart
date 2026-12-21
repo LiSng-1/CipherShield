@@ -20,6 +20,103 @@ import '../widgets/rename_dialog.dart';
 import '../theme/ds_tokens.dart';
 import 'viewer_gesture_policy.dart';
 
+/// 从混合条目列表中筛出 [kind] 类型的条目，并把 [initialIndex] 映射到筛选后的下标。
+///
+/// 相簿 / 智能相簿的条目列表可同时含图片、视频与文件；查看器只接受图片，
+/// 视频播放器只接受视频。若 [initialIndex] 指向的不是 [kind] 类型（异常输入），
+/// 落到它之前最近的一个同类型条目（没有则落到第一个）；筛选结果为空时返回 null。
+({List<Entry> entries, int index})? selectViewerEntries(
+  List<Entry> entries,
+  int initialIndex,
+  EntryKind kind,
+) {
+  final List<Entry> selected = <Entry>[];
+  final int safeIndex = entries.isEmpty
+      ? -1
+      : initialIndex.clamp(0, entries.length - 1);
+  int index = -1;
+  for (int i = 0; i < entries.length; i++) {
+    final Entry e = entries[i];
+    if (e.kind != kind) continue;
+    if (i == safeIndex) index = selected.length;
+    selected.add(e);
+  }
+  if (selected.isEmpty) return null;
+  if (index < 0) {
+    int before = 0;
+    for (int i = 0; i < safeIndex; i++) {
+      if (entries[i].kind == kind) before++;
+    }
+    index = before > 0 ? before - 1 : 0;
+  }
+  return (entries: selected, index: index);
+}
+
+/// 查看器单张图片解码的像素预算（物理像素总数）。
+///
+/// 4MP × 4B(RGBA) ≈ 16 MB；超过屏幕 1000×2000 级别的需求，但能把
+/// 1080×24000 长截图（约 100 MB）压到 2000 高以内，避免整幅超大图解码 OOM。
+const int kViewerDecodeMaxPixels = 4000000;
+
+/// 计算查看器传给解码器的目标尺寸请求（物理像素）。
+///
+/// 在原图尺寸 [sourceWidth]×[sourceHeight] 基础上，按 [maxWidth]/[maxHeight]
+/// 显示框等比缩小，并保证 `width * height <= maxPixels`。
+/// 返回值是“请求尺寸”：小图允许请求值大于原图（与旧实现固定请求屏宽×dpr×1.25
+/// 一致），最终由 `ResizeImage`（`allowUpscaling: false`）钳制到原图尺寸，不会放大。
+/// 原图尺寸未知（<= 0）时返回 null，调用方应退回按显示框 fit 的兜底解码。
+({int width, int height})? viewerDecodeTargetSize({
+  required int sourceWidth,
+  required int sourceHeight,
+  required int maxWidth,
+  required int maxHeight,
+  int maxPixels = kViewerDecodeMaxPixels,
+}) {
+  if (sourceWidth <= 0 || sourceHeight <= 0) return null;
+  if (maxWidth <= 0 || maxHeight <= 0 || maxPixels <= 0) return null;
+  // 先用整数比较选出显示框的触限边，避免 2000/24000 这类浮点误差把 90 算成 89。
+  int width;
+  int height;
+  if (maxWidth * sourceHeight <= maxHeight * sourceWidth) {
+    width = maxWidth;
+    height = (sourceHeight * maxWidth) ~/ sourceWidth;
+  } else {
+    height = maxHeight;
+    width = (sourceWidth * maxHeight) ~/ sourceHeight;
+  }
+  width = math.max(1, width);
+  height = math.max(1, height);
+  // 总像素预算可能比显示框更紧：按 sqrt(预算/原图像素) 等比缩小并向下取整。
+  if (width * height > maxPixels) {
+    final double scale = math.sqrt(maxPixels / (sourceWidth * sourceHeight));
+    width = math.max(1, (sourceWidth * scale).floor());
+    height = math.max(1, (sourceHeight * scale).floor());
+    if (width * height > maxPixels) {
+      height = math.max(1, maxPixels ~/ width);
+    }
+    // 极端细长图（单边取 1 后另一边仍超预算）再钳一次，保证预算不变量。
+    if (width * height > maxPixels) {
+      width = math.max(1, maxPixels ~/ height);
+    }
+  }
+  return (width: width, height: height);
+}
+
+/// 查看器统一的解码约束：按 [width]×[height] 包围盒等比缩放（不拉伸、不放大）。
+ImageProvider<Object> viewerDecodeProvider(
+  Uint8List bytes,
+  ({int width, int height})? target,
+) {
+  final MemoryImage memory = MemoryImage(bytes);
+  if (target == null) return memory;
+  return ResizeImage(
+    memory,
+    width: target.width,
+    height: target.height,
+    policy: ResizeImagePolicy.fit,
+  );
+}
+
 /// 打开图片查看器覆盖层（Navigator 路由，下层主壳保活）。
 /// 已实现：E1 双击缩放、E2 捏合/平移、E5 下滑关闭、E6 上滑信息、E9 长按操作、
 /// E10 胶片条 + chrome 8s 自动隐藏 + 顶部 n/总数·大小、E11 与网格顺序同源翻页。
@@ -29,14 +126,23 @@ Future<void> openImageViewer(
   List<Entry> entries,
   int initialIndex,
 ) {
+  // 防御：调用方可能传入图片/视频/文件混合列表，这里只保留图片并重算初始下标。
+  final ({List<Entry> entries, int index})? selection = selectViewerEntries(
+    entries,
+    initialIndex,
+    EntryKind.image,
+  );
+  if (selection == null) return Future<void>.value();
   return Navigator.of(context).push<void>(
     PageRouteBuilder<void>(
       // 半透明背景由 viewerDimAlpha 控制；不透明路由会让该设置失去可见效果。
       opaque: false,
       transitionDuration: DsMotion.viewerIn,
       reverseTransitionDuration: DsMotion.viewerOut,
-      pageBuilder: (_, _, _) =>
-          ImageViewerOverlay(entries: entries, initialIndex: initialIndex),
+      pageBuilder: (_, _, _) => ImageViewerOverlay(
+        entries: selection.entries,
+        initialIndex: selection.index,
+      ),
       transitionsBuilder:
           (
             BuildContext context,
@@ -79,10 +185,8 @@ class ImageViewerOverlay extends ConsumerStatefulWidget {
 }
 
 class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
-  late final PageController _pager = PageController(
-    initialPage: widget.initialIndex,
-  );
-  late int _index = widget.initialIndex;
+  late final PageController _pager;
+  late int _index;
   bool _chrome = true;
   bool _zoomed = false;
   Timer? _hideTimer;
@@ -95,7 +199,20 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
   @override
   void initState() {
     super.initState();
-    _entries.addAll(widget.entries);
+    // 防御：即使直接构造 ImageViewerOverlay 时传入了混合列表，也只保留图片，
+    // 预取/解密/解码永远不会碰到视频或文件条目；初始下标同步重映射。
+    final ({List<Entry> entries, int index})? selection = selectViewerEntries(
+      widget.entries,
+      widget.initialIndex,
+      EntryKind.image,
+    );
+    if (selection != null) {
+      _entries.addAll(selection.entries);
+      _index = selection.index;
+    } else {
+      _index = 0;
+    }
+    _pager = PageController(initialPage: _index);
     _resetHide();
     _hintTimer = Timer(const Duration(seconds: 4), () {
       if (mounted) setState(() => _showHints = false);
@@ -131,9 +248,12 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
       ? '${(n / 1024).toStringAsFixed(1)} KB'
       : '${(n / 1024 / 1024).toStringAsFixed(1)} MB';
 
-  Uint8List? _load(Entry e) => _bytes.containsKey(e.id)
-      ? _bytes[e.id]
-      : (_bytes[e.id] = ref.read(libraryProvider.notifier).readObject(e));
+  Uint8List? _load(Entry e) {
+    if (e.kind != EntryKind.image) return null;
+    return _bytes.containsKey(e.id)
+        ? _bytes[e.id]
+        : (_bytes[e.id] = ref.read(libraryProvider.notifier).readObject(e));
+  }
 
   /// 统一翻页入口（横滑/边缘接力/左右箭头/点按两侧/胶片条）。
   void _goToPage(int target) {
@@ -154,21 +274,49 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
     );
   }
 
-  /// 当前页面解码宽度（物理像素）：限制超大原图整幅解码，左右翻页更轻。
-  int? _viewerDecodeWidth() {
+  /// 当前屏幕对应的解码包围盒（物理像素）：宽高均为屏宽/屏高×dpr×1.25。
+  ({int width, int height})? _viewerDecodeBox() {
     final MediaQueryData mq = MediaQuery.of(context);
-    final double logical = mq.size.width;
+    final double logicalW = mq.size.width;
+    final double logicalH = mq.size.height;
     final double dpr = mq.devicePixelRatio;
-    if (!logical.isFinite || logical <= 0 || !dpr.isFinite || dpr <= 0) {
+    if (!logicalW.isFinite ||
+        logicalW <= 0 ||
+        !logicalH.isFinite ||
+        logicalH <= 0 ||
+        !dpr.isFinite ||
+        dpr <= 0) {
       return null;
     }
-    return (logical * dpr * 1.25).round();
+    return (
+      width: (logicalW * dpr * 1.25).round(),
+      height: (logicalH * dpr * 1.25).round(),
+    );
+  }
+
+  /// 某个条目的解码目标：按原图尺寸 + 显示框 + 像素预算等比计算；
+  /// 条目缺少宽高信息时退回显示框兜底（仍同时限制宽高，只是不保证 ≤ 像素预算）。
+  ({int width, int height})? _viewerDecodeTarget(Entry e) {
+    final ({int width, int height})? box = _viewerDecodeBox();
+    if (box == null) return null;
+    final ({int width, int height})? target = viewerDecodeTargetSize(
+      sourceWidth: e.width,
+      sourceHeight: e.height,
+      maxWidth: box.width,
+      maxHeight: box.height,
+    );
+    if (target != null) return target;
+    // 缺少尺寸信息兜底：仍用整屏包围盒 fit，并把包围盒总像素压到预算内。
+    if (box.width * box.height <= kViewerDecodeMaxPixels) return box;
+    return (
+      width: box.width,
+      height: math.max(1, kViewerDecodeMaxPixels ~/ box.width),
+    );
   }
 
   /// 预取当前页相邻的上一张/下一张：提前解密并让引擎按显示尺寸解码，
   /// 这样左右滑动启动动画时不会在目标页 itemBuilder 里才同步解密/解码。
   Future<void> _prefetchAround(int center) async {
-    final int? cacheWidth = _viewerDecodeWidth();
     for (final int i in <int>[center + 1, center - 1]) {
       if (!mounted) return;
       if (i < 0 || i >= _entries.length) continue;
@@ -176,6 +324,7 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
       await Future<void>.delayed(const Duration(milliseconds: 32));
       if (!mounted || center != _index) return;
       final Entry e = _entries[i];
+      if (e.kind != EntryKind.image) continue;
       if (!_prefetching.add(e.id)) continue;
       try {
         Uint8List? bytes = _bytes[e.id];
@@ -187,9 +336,10 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
           }
         }
         if (bytes == null || !mounted) continue;
+        final ({int width, int height})? target = _viewerDecodeTarget(e);
         unawaited(
           precacheImage(
-            ResizeImage.resizeIfNeeded(cacheWidth, null, MemoryImage(bytes)),
+            viewerDecodeProvider(bytes, target),
             context,
           ).catchError((_) {}),
         );
@@ -495,6 +645,18 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
     final bool reduceMotion = ref.watch(
       settingsProvider.select((s) => s.reduceMotion),
     );
+    if (_entries.isEmpty) {
+      // 没有可查看的图片（异常输入/空列表）：不崩溃，给出可读提示。
+      return const Scaffold(
+        backgroundColor: Colors.black,
+        body: Center(
+          child: Text(
+            '没有可查看的图片',
+            style: TextStyle(color: Colors.white70, fontSize: 13),
+          ),
+        ),
+      );
+    }
     final Entry cur = _entries[_index];
     return Scaffold(
       backgroundColor: Colors.black.withValues(alpha: dimAlpha),
@@ -519,6 +681,9 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
             },
             itemBuilder: (_, i) {
               final Entry item = _entries[i];
+              final ({int width, int height})? target = _viewerDecodeTarget(
+                item,
+              );
               return AnimatedBuilder(
                 animation: _pager,
                 child: _ZoomableImage(
@@ -529,7 +694,8 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
                       : 1,
                   doubleTapZoom: zoom,
                   veil: veil,
-                  cacheWidth: _viewerDecodeWidth(),
+                  cacheWidth: target?.width,
+                  cacheHeight: target?.height,
                   cacheKey: item.id,
                   onZoomChanged: (z) {
                     if (_zoomed != z) setState(() => _zoomed = z);
@@ -825,6 +991,7 @@ class _ZoomableImage extends StatefulWidget {
     required this.veil,
     required this.chromeVisible,
     this.cacheWidth,
+    this.cacheHeight,
     this.cacheKey,
     required this.onZoomChanged,
     this.onRevealChanged,
@@ -845,7 +1012,10 @@ class _ZoomableImage extends StatefulWidget {
   /// 涂抹/油画/半色调走一次性后处理、blur=σ18 小纹理化、off=现状。
   final PreviewVeilMode veil;
   final bool chromeVisible;
+
+  /// 解码包围盒（物理像素）：宽高同时传递并按等比 fit 解码，避免长截图只限宽。
   final int? cacheWidth;
+  final int? cacheHeight;
 
   /// 后处理结果缓存键（entry id），与网格缩略图共享 [VeilCache]。
   final String? cacheKey;
@@ -1237,12 +1407,15 @@ class _ZoomableImageState extends State<_ZoomableImage>
         : widget.veil;
     final Widget content;
     if (effective == PreviewVeilMode.off) {
-      // 显形或本就无遮挡：清晰原图（正常解码宽度）。
-      content = Image.memory(
-        widget.bytes!,
+      // 显形或本就无遮挡：清晰原图，按屏幕框 + 像素预算等比解码（不拉伸）。
+      final ({int width, int height})? target =
+          (widget.cacheWidth != null && widget.cacheHeight != null)
+          ? (width: widget.cacheWidth!, height: widget.cacheHeight!)
+          : null;
+      content = Image(
+        image: viewerDecodeProvider(widget.bytes!, target),
         fit: BoxFit.contain,
         gaplessPlayback: true,
-        cacheWidth: widget.cacheWidth,
         filterQuality: FilterQuality.low,
       );
     } else {

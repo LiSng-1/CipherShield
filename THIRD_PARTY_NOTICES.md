@@ -6,26 +6,12 @@
 App 内「设置 → 关于 → 开源许可」页面由 Flutter `LicenseRegistry` **自动展示全部
 pub 依赖的许可证全文**（构建时从依赖包收集，无需手工维护）；本文件是随源码分发的对应说明。
 
-## 1. Flutter / Dart 直接依赖
+## 1. Flutter / Dart 依赖
 
-| 组件 | 许可证 | 说明 |
-|---|---|---|
-| `material_ui` | BSD-3-Clause | Material 风格组件（Flutter Authors） |
-| `liquid_glass_widgets` | MIT | 液态玻璃 UI 组件 |
-| `pdfrx` | MIT | PDF 内置渲染（Flutter 端） |
-| `pdfrx_engine` | MIT | pdfrx 渲染引擎（传递依赖） |
-| `pdfium_flutter` | MIT | PDFium 的 Flutter 绑定（传递依赖，随包分发 PDFium 二进制） |
-| `video_player` | BSD-3-Clause | 视频播放（Flutter Authors） |
-| `flutter_riverpod` | MIT | 状态管理 |
-| `image` | MIT | 图像编解码（含 **JPEG 编解码来源声明**，见其仓库 `LICENSE-other.md`） |
-| `crypto` | BSD-3-Clause | 密码学哈希/HMAC 原语（Dart team） |
-| `cupertino_icons` | MIT | 图标字体 |
-| `ffi` | BSD-3-Clause | Dart FFI（Dart team） |
-| `path_provider` | BSD-3-Clause | 路径查询（Flutter Authors） |
-| `flutter_lints` | BSD-3-Clause | 静态检查规则集（开发期依赖） |
-
-其余传递依赖的完整清单与许可证文本可在 App 内「开源许可」页查看，或用
-`flutter pub deps` / 各包的 `LICENSE` 文件核对。
+UI 组件、状态管理、PDF 渲染、视频播放、图像编解码等直接依赖以 **MIT / BSD-3-Clause**
+为主，完整清单见 [`app/pubspec.yaml`](app/pubspec.yaml) 与 `pubspec.lock`；其中随 APK
+分发的 PDFium 二进制见 §3。App 内「设置 → 关于 → 开源许可」由 Flutter `LicenseRegistry`
+在构建时自动收集并展示**全部**依赖（含传递依赖）的许可证全文，因此本文件不再逐条罗列。
 
 ## 2. Rust 依赖（`rust/cbx_core`、`rust/cbx_recover`）
 

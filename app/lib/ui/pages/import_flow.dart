@@ -40,12 +40,22 @@ Future<void> importPickedEntries({
   final int? handle = lib.currentHandle;
   final String? vaultDir = lib.vaultDir;
   if (handle == null || vaultDir == null) return;
-  AppLockGuard.begin();
+  // 自动锁闸门只覆盖真正的读取/解密/写盘临界区；展示结果弹层、询问是否删除原文件
+  // 等等待用户交互/系统确认的环节不占用闸门，否则切后台自动锁会被无限期推迟。
+  bool lockHeld = false;
+  void releaseLock() {
+    if (!lockHeld) return;
+    lockHeld = false;
+    AppLockGuard.end();
+  }
+
   onImporting(true);
   progress.update(
     ImportProgress(phase: ImportPhase.preparing, total: entries.length),
   );
   try {
+    AppLockGuard.begin();
+    lockHeld = true;
     final ImportService svc = ImportService.fromSettings(
       core: CbxCore.instance(),
       vaultDir: vaultDir,
@@ -120,6 +130,8 @@ Future<void> importPickedEntries({
       // 已提前入库的视频条目会就地回填 thumbRef；这里把回填结果再次落盘。
       if (anyCommitted) await lib.persistCurrent();
     }
+    // 读取/加密/索引全部完成：在展示结果弹层、等待删除确认前释放自动锁闸门。
+    releaseLock();
     progress.clear();
     await onResult(out);
     unawaited(
@@ -155,7 +167,8 @@ Future<void> importPickedEntries({
   } finally {
     progress.clear();
     onImporting(false);
-    AppLockGuard.end();
+    // 异常/提前结束路径兜底释放；正常路径已释放时为无操作（不重复 end）。
+    releaseLock();
   }
 }
 

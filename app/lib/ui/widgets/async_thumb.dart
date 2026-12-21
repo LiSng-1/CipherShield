@@ -78,6 +78,9 @@ class _CbxThumbState extends ConsumerState<CbxThumb> {
   }
 
   void _resolve() {
+    // 无条件开启新一代请求：命中缓存的分支也必须让旧条目的在途请求失效，
+    // 否则旧条目延迟返回时仍能通过 request 校验，把旧字节写到新条目上。
+    final int request = ++_request;
     final LibraryController lib = ref.read(libraryProvider.notifier);
     final Uint8List? hit = lib.peekThumb(widget.entry);
     if (hit != null) {
@@ -85,8 +88,8 @@ class _CbxThumbState extends ConsumerState<CbxThumb> {
       return;
     }
     _bytes = null;
-    final int request = ++_request;
     lib.loadThumb(widget.entry).then((Uint8List? value) {
+      // 仅接受仍属当前条目/当前请求的结果；旧请求与 dispose 后回调一律丢弃。
       if (!mounted || request != _request) return;
       if (identical(value, _bytes)) return;
       setState(() => _bytes = value);

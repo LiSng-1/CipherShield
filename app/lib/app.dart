@@ -469,47 +469,52 @@ class _CipherShieldAppState extends ConsumerState<CipherShieldApp>
               // 避免 Text 落回 Flutter 兜底样式（黄色双下划线）。
               child: Material(
                 type: MaterialType.transparency,
-                child: Stack(
-                  children: [
-                    child ?? const SizedBox.shrink(),
-                    // 安全红条监听 startupTamperWarning：重置防篡改状态成功后置 null，
-                    // 红条应立即消失（无需等待父级重建）；原布局/样式/条件保持不变。
-                    ValueListenableBuilder<String?>(
-                      valueListenable: startupTamperWarning,
-                      builder:
-                          (BuildContext _, String? tamperWarning, Widget? _) {
-                            if (tamperWarning == null) {
-                              return const SizedBox.shrink();
-                            }
-                            return Positioned(
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              child: SafeArea(
-                                // 弹窗提醒支持关闭（本次隐藏；下次冷启动检测到仍会
-                                // 再次提醒）。锁屏页环境提示保持常驻不可关闭。
-                                child: TamperWarningBanner(
-                                  message: tamperWarning,
-                                  onDismiss: () =>
-                                      startupTamperWarning.value = null,
+                // 色板切换时刷新本 MaterialApp 内所有路由（含压栈页面/弹层）以及
+                // 顶层红条/遮罩的静态 DsColors 读取；只原地 rebuild，不重建 Navigator，
+                // 导航栈与页面状态保留（详见 PaletteRebuildScope）。
+                child: PaletteRebuildScope(
+                  child: Stack(
+                    children: [
+                      child ?? const SizedBox.shrink(),
+                      // 安全红条监听 startupTamperWarning：重置防篡改状态成功后置 null，
+                      // 红条应立即消失（无需等待父级重建）；原布局/样式/条件保持不变。
+                      ValueListenableBuilder<String?>(
+                        valueListenable: startupTamperWarning,
+                        builder:
+                            (BuildContext _, String? tamperWarning, Widget? _) {
+                              if (tamperWarning == null) {
+                                return const SizedBox.shrink();
+                              }
+                              return Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                child: SafeArea(
+                                  // 弹窗提醒支持关闭（本次隐藏；下次冷启动检测到仍会
+                                  // 再次提醒）。锁屏页环境提示保持常驻不可关闭。
+                                  child: TamperWarningBanner(
+                                    message: tamperWarning,
+                                    onDismiss: () =>
+                                        startupTamperWarning.value = null,
+                                  ),
                                 ),
-                              ),
-                            );
-                          },
-                    ),
-                    // A-10.2 后台遮罩：切后台/多任务预览时盖住整个业务界面（含压栈页面）。
-                    // PIP 小窗中不覆盖：小窗本身在展示视频画面，锁定时钟由 mediaKeepAlive 延后。
-                    if (_covered || _proximityNear)
-                      Positioned.fill(
-                        child: ValueListenableBuilder<bool>(
-                          valueListenable: PipBridge.instance.inPip,
-                          builder: (BuildContext _, bool inPip, Widget? _) =>
-                              inPip
-                              ? const SizedBox.shrink()
-                              : const _PrivacyCover(),
-                        ),
+                              );
+                            },
                       ),
-                  ],
+                      // A-10.2 后台遮罩：切后台/多任务预览时盖住整个业务界面（含压栈页面）。
+                      // PIP 小窗中不覆盖：小窗本身在展示视频画面，锁定时钟由 mediaKeepAlive 延后。
+                      if (_covered || _proximityNear)
+                        Positioned.fill(
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable: PipBridge.instance.inPip,
+                            builder: (BuildContext _, bool inPip, Widget? _) =>
+                                inPip
+                                ? const SizedBox.shrink()
+                                : const _PrivacyCover(),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -528,6 +533,70 @@ class _CipherShieldAppState extends ConsumerState<CipherShieldApp>
       ),
     );
   }
+}
+
+/// 色板刷新范围：监听 [DsColors.revision]，在色板（浅/深）切换后让 MaterialApp 内
+/// 所有路由——主页、压栈二级页、Dialog、BottomSheet 等 Overlay 内容——以及同级的
+/// 红条/遮罩重新 build，刷新它们静态读取的 `DsColors.xxx`。
+///
+/// 背景：页面普遍直接读静态色板而不依赖 `Theme.of`，仅 MaterialApp 的 Theme 变化
+/// 不会让这些页面重建；也不能给 Navigator 换 key（会丢导航栈与页面状态）。这里在
+/// 色板 revision 变化后，对 MaterialApp.builder 子树里**每个 Element** 调用
+/// `markNeedsBuild`（与 framework 的 `Element.reassemble` 同一手法），下一帧全部原地 rebuild：
+/// Element/State 复用，导航栈、滚动位置、输入内容均保留，只是重新执行 build 取新色。
+/// revision 只在 [DsColors.apply] 的帧后回调里自增；再用微任务兜底，确保不在 build
+/// 期间标记脏（若未来有人在 build 里直接改 revision 也不会触发断言）。
+class PaletteRebuildScope extends StatefulWidget {
+  const PaletteRebuildScope({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<PaletteRebuildScope> createState() => _PaletteRebuildScopeState();
+}
+
+class _PaletteRebuildScopeState extends State<PaletteRebuildScope> {
+  int _lastRevision = DsColors.revision.value;
+  bool _refreshScheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastRevision = DsColors.revision.value;
+    DsColors.revision.addListener(_onPaletteChanged);
+  }
+
+  @override
+  void dispose() {
+    DsColors.revision.removeListener(_onPaletteChanged);
+    super.dispose();
+  }
+
+  void _onPaletteChanged() {
+    if (!mounted) return;
+    final int revision = DsColors.revision.value;
+    if (revision == _lastRevision) return;
+    _lastRevision = revision;
+    if (_refreshScheduled) return;
+    _refreshScheduled = true;
+    scheduleMicrotask(_refreshSubtree);
+  }
+
+  void _refreshSubtree() {
+    _refreshScheduled = false;
+    if (!mounted) return;
+    void mark(Element element) {
+      if (!element.mounted) return;
+      // 只标脏、不立即构建：下一帧框架按深度统一 rebuild，全部 Element/State 原地复用。
+      element.markNeedsBuild();
+      element.visitChildren(mark);
+    }
+
+    (context as Element).visitChildren(mark);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _PrivacyCover extends StatelessWidget {

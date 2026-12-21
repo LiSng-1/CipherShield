@@ -46,6 +46,12 @@ class _FailingSink extends _MemorySink {
   }
 }
 
+class _AuditRecord {
+  _AuditRecord(this.type, this.detail);
+  final String type;
+  final String detail;
+}
+
 Entry _entry(String name, EntryKind kind, int size, Uint8List bytes) => Entry(
   id: 'ent-export',
   kind: kind,
@@ -250,5 +256,149 @@ void main() {
       sanitizeExportFileName('  ..  ').startsWith('ciphershield_export_'),
       isTrue,
     );
+  });
+
+  test('op_export_plain 日志不含文件名/路径，只含 id、字节数与 EXIF 标记', () async {
+    const String secretName = '私密合同-客户名单-张伟-20260701.bin';
+    final Uint8List plain = Uint8List.fromList(List<int>.filled(4096, 3));
+    final String cbox = writeObj('audit.bin', plain);
+    final Entry e = _entry(secretName, EntryKind.file, plain.length, plain);
+    final List<_AuditRecord> logs = <_AuditRecord>[];
+    Future<void> capture(String type, {String detail = ''}) async {
+      logs.add(_AuditRecord(type, detail));
+    }
+
+    await exportEntry(
+      entry: e,
+      core: core,
+      handle: handle,
+      cboxPath: cbox,
+      sink: _MemorySink(),
+      stripExif: true,
+      auditLog: capture,
+    );
+
+    expect(logs.length, 1);
+    final _AuditRecord rec = logs.single;
+    expect(rec.type, 'op_export_plain');
+    expect(
+      rec.detail,
+      exportAuditDetail(
+        entryId: e.id,
+        bytesWritten: plain.length,
+        exifStripped: false,
+      ),
+    );
+    expect(rec.detail, contains('id=${e.id}'));
+    expect(rec.detail, contains('bytes=${plain.length}'));
+    expect(rec.detail, contains('exif_stripped=false'));
+    // 未加密的 incidents.jsonl 不得出现任何用户内容（文件名片段、路径）。
+    for (final String forbidden in <String>[
+      secretName,
+      '私密',
+      '合同',
+      '客户名单',
+      '张伟',
+      '20260701',
+      '.bin',
+      tmp.path,
+    ]) {
+      expect(
+        rec.detail.contains(forbidden),
+        isFalse,
+        reason: 'detail 泄露了敏感内容 "$forbidden"：${rec.detail}',
+      );
+    }
+    expect(rec.detail.contains('/'), isFalse);
+    expect(rec.detail.contains('\\'), isFalse);
+  });
+
+  test('JPEG 剥离 EXIF 的日志只记录 id/字节数/exif_stripped=true，不含文件名', () async {
+    final img.Image im = img.Image(width: 8, height: 8);
+    final Uint8List jpeg = Uint8List.fromList(img.encodeJpg(im, quality: 85));
+    const String secretName = '家庭旅行-张伟的秘密照片-20260701.jpg';
+    final String cbox = writeObj('audit_photo.jpg', jpeg);
+    final Entry e = _entry(secretName, EntryKind.image, jpeg.length, jpeg);
+    final List<_AuditRecord> logs = <_AuditRecord>[];
+    Future<void> capture(String type, {String detail = ''}) async {
+      logs.add(_AuditRecord(type, detail));
+    }
+
+    final ExportOutcome out = await exportEntry(
+      entry: e,
+      core: core,
+      handle: handle,
+      cboxPath: cbox,
+      sink: _MemorySink(),
+      stripExif: true,
+      auditLog: capture,
+    );
+    expect(out.exifStripped, isTrue);
+    expect(logs.length, 1);
+    final _AuditRecord rec = logs.single;
+    expect(rec.type, 'op_export_plain');
+    expect(
+      rec.detail,
+      exportAuditDetail(
+        entryId: e.id,
+        bytesWritten: out.bytesWritten,
+        exifStripped: true,
+      ),
+    );
+    expect(rec.detail, contains('exif_stripped=true'));
+    for (final String forbidden in <String>[
+      secretName,
+      '家庭旅行',
+      '张伟',
+      '秘密照片',
+      '20260701',
+      '.jpg',
+      tmp.path,
+    ]) {
+      expect(
+        rec.detail.contains(forbidden),
+        isFalse,
+        reason: 'detail 泄露了敏感内容 "$forbidden"：${rec.detail}',
+      );
+    }
+  });
+
+  test('非 JPEG 回退导出的日志带固定 warning 码且不含文件名', () async {
+    final img.Image im = img.Image(width: 6, height: 6);
+    final Uint8List png = Uint8List.fromList(img.encodePng(im));
+    const String secretName = '身份证扫描件-张伟.png';
+    final String cbox = writeObj('audit_png.png', png);
+    final Entry e = _entry(secretName, EntryKind.image, png.length, png);
+    final List<_AuditRecord> logs = <_AuditRecord>[];
+    Future<void> capture(String type, {String detail = ''}) async {
+      logs.add(_AuditRecord(type, detail));
+    }
+
+    final ExportOutcome out = await exportEntry(
+      entry: e,
+      core: core,
+      handle: handle,
+      cboxPath: cbox,
+      sink: _MemorySink(),
+      stripExif: true,
+      auditLog: capture,
+    );
+    expect(out.warning, isNotNull);
+    final _AuditRecord rec = logs.single;
+    expect(
+      rec.detail,
+      exportAuditDetail(
+        entryId: e.id,
+        bytesWritten: png.length,
+        exifStripped: false,
+        formatWarning: true,
+      ),
+    );
+    expect(rec.detail, contains('exif_stripped=false'));
+    expect(rec.detail, contains('warning=exif_unsupported'));
+    expect(rec.detail.contains('身份证'), isFalse);
+    expect(rec.detail.contains('张伟'), isFalse);
+    expect(rec.detail.contains('.png'), isFalse);
+    expect(rec.detail.contains(tmp.path), isFalse);
   });
 }

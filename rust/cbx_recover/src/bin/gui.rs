@@ -11,7 +11,9 @@ mod win {
     use std::sync::OnceLock;
     use std::thread;
 
-    use cbx_recover::{BackupPackage, ExtractOptions, RecoverEvent, TOOL_VERSION};
+    use cbx_recover::{
+        input_policy, BackupPackage, CancelToken, ExtractOptions, RecoverEvent, TOOL_VERSION,
+    };
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
         GetStockObject, UpdateWindow, COLOR_WINDOW, DEFAULT_GUI_FONT,
@@ -20,18 +22,19 @@ mod win {
     use windows_sys::Win32::UI::Controls::BST_CHECKED;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
         GetWindowTextLengthW, GetWindowTextW, LoadCursorW,
         MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetWindowTextW,
         ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BN_CLICKED,
         BS_AUTOCHECKBOX, BS_PUSHBUTTON, CW_USEDEFAULT, ES_AUTOHSCROLL,
         ES_PASSWORD, IDC_ARROW, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
-        SW_SHOW, WM_COMMAND, WM_DESTROY, WM_SETFONT, WNDCLASSEXW, WS_BORDER, WS_CAPTION,
+        SW_SHOW, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_SETFONT, WNDCLASSEXW, WS_BORDER, WS_CAPTION,
         WS_CHILD, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
     };
 
     const WM_APP_STATUS: u32 = 0x8000 + 1;
     const WM_APP_DONE: u32 = 0x8000 + 2;
+    const WM_APP_INSPECTED: u32 = 0x8000 + 3;
 
     const ID_BACKUP_EDIT: usize = 101;
     const ID_SECRET_EDIT: usize = 102;
@@ -55,8 +58,21 @@ mod win {
         start_btn: isize,
     }
 
+    /// 后台线程校验备份包后投递给 UI 线程的结果。
+    struct InspectResult {
+        text: String,
+        hardware_bound: bool,
+    }
+
     static HANDLES: OnceLock<Handles> = OnceLock::new();
     static BUSY: AtomicBool = AtomicBool::new(false);
+    static CANCEL: OnceLock<CancelToken> = OnceLock::new();
+    /// 用户在工作线程忙碌时点了关闭：等该线程收尾（写清单）后再销毁窗口。
+    static CLOSE_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+    fn cancel_token() -> &'static CancelToken {
+        CANCEL.get_or_init(CancelToken::new)
+    }
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -69,7 +85,8 @@ mod win {
         }
     }
 
-    fn get_text(hwnd: isize) -> String {
+    /// 原样读取输入框文本，不做任何裁剪。
+    fn get_text_raw(hwnd: isize) -> String {
         unsafe {
             let len = GetWindowTextLengthW(hwnd as HWND);
             if len <= 0 {
@@ -77,8 +94,18 @@ mod win {
             }
             let mut buf = vec![0u16; len as usize + 1];
             let got = GetWindowTextW(hwnd as HWND, buf.as_mut_ptr(), len + 1);
-            String::from_utf16_lossy(&buf[..got.max(0) as usize]).trim().to_string()
+            String::from_utf16_lossy(&buf[..got.max(0) as usize])
         }
+    }
+
+    /// 路径 / 输出目录输入：忽略首尾空白。
+    fn get_text(hwnd: isize) -> String {
+        input_policy::path_input(&get_text_raw(hwnd)).to_string()
+    }
+
+    /// 口令 / 恢复密钥输入：原样使用（首尾空格也是口令的一部分，与 App 保存一致）。
+    fn get_secret(hwnd: isize) -> String {
+        input_policy::secret_input(&get_text_raw(hwnd)).to_string()
     }
 
     fn message_box(hwnd: isize, text: &str, icon: u32) {
@@ -93,6 +120,13 @@ mod win {
         let ptr = Box::into_raw(Box::new(text)) as isize;
         unsafe {
             PostMessageW(hwnd as HWND, msg, wparam, ptr);
+        }
+    }
+
+    fn post_inspect_result(hwnd: isize, result: InspectResult) {
+        let ptr = Box::into_raw(Box::new(result)) as isize;
+        unsafe {
+            PostMessageW(hwnd as HWND, WM_APP_INSPECTED, 0, ptr);
         }
     }
 
@@ -125,31 +159,37 @@ mod win {
         let Some(path) = picked else { return };
         set_text(h.backup_edit, &path.to_string_lossy());
         set_text(h.summary, "正在校验备份包结构…");
-        let text = match BackupPackage::open(&path) {
-            Ok(pkg) => {
-                let s = pkg.summary();
-                if s.hardware_bound {
-                    unsafe {
-                        SendMessageW(h.recovery_chk as HWND, BM_SETCHECK, BST_CHECKED as WPARAM, 0);
+        // 大备份包的条目枚举可能耗时，放到工作线程里做，避免 UI 线程卡死。
+        set_busy(h, true);
+        let hwnd = h.main;
+        thread::spawn(move || {
+            let result = match BackupPackage::open(&path) {
+                Ok(pkg) => {
+                    let s = pkg.summary();
+                    InspectResult {
+                        text: format!(
+                            "备份包校验通过：{} 个条目，数据 {}（{} 字节），备份包 {} 字节。\n{}。{}",
+                            s.file_count,
+                            cbx_recover::fmt_bytes(s.data_bytes),
+                            s.data_bytes,
+                            s.backup_bytes,
+                            if s.hardware_bound {
+                                "旧式硬件绑定格式：主密码需要原手机硬件密钥；本工具仅支持用该备份的恢复密钥解密（已自动勾选），没有恢复密钥则无法解密"
+                            } else {
+                                "硬件解绑格式：可用这份备份创建时的旧主密码或恢复密钥解密"
+                            },
+                            if s.has_recovery_slot { "保留了恢复密钥槽。" } else { "未保留恢复密钥槽。" }
+                        ),
+                        hardware_bound: s.hardware_bound,
                     }
                 }
-                format!(
-                    "备份包校验通过：{} 个条目，数据 {}（{} 字节），备份包 {} 字节。\n{}。{}",
-                    s.file_count,
-                    cbx_recover::fmt_bytes(s.data_bytes),
-                    s.data_bytes,
-                    s.backup_bytes,
-                    if s.hardware_bound {
-                        "旧式硬件绑定格式：主密码需要原手机硬件密钥；本工具仅支持用该备份的恢复密钥解密（已自动勾选），没有恢复密钥则无法解密"
-                    } else {
-                        "硬件解绑格式：可用这份备份创建时的旧主密码或恢复密钥解密"
-                    },
-                    if s.has_recovery_slot { "保留了恢复密钥槽。" } else { "未保留恢复密钥槽。" }
-                )
-            }
-            Err(e) => format!("备份包校验失败：{e}"),
-        };
-        set_text(h.summary, &text);
+                Err(e) => InspectResult {
+                    text: format!("备份包校验失败：{e}"),
+                    hardware_bound: false,
+                },
+            };
+            post_inspect_result(hwnd, result);
+        });
     }
 
     fn choose_output(h: Handles) {
@@ -181,7 +221,8 @@ mod win {
 
     fn start_decrypt(h: Handles) {
         let backup = get_text(h.backup_edit);
-        let secret = get_text(h.secret_edit);
+        // 口令必须原样读取：App 原样保存密码，首尾空格也是密码的一部分。
+        let secret = get_secret(h.secret_edit);
         let out = get_text(h.out_edit);
         if backup.is_empty() {
             message_box(h.main, "请先选择 X 后续的 .cbbx 备份包。", MB_ICONERROR);
@@ -206,12 +247,21 @@ mod win {
         let use_recovery = unsafe {
             SendMessageW(h.recovery_chk as HWND, BM_GETCHECK, 0, 0) as u32 == BST_CHECKED as u32
         };
+        let cancel = cancel_token();
+        cancel.reset();
+        CLOSE_REQUESTED.store(false, Ordering::SeqCst);
         set_busy(h, true);
         set_text(h.status, "正在打开备份包并验证口令，请稍候…");
         let hwnd = h.main;
         let status_hwnd = h.status;
         thread::spawn(move || {
-            let progress = |s: String| post_string(hwnd, WM_APP_STATUS, 0, s);
+            let progress_cancel = cancel.clone();
+            // 用户已请求取消时不再用进度覆盖“正在安全取消…”提示。
+            let progress = move |s: String| {
+                if !progress_cancel.is_cancelled() {
+                    post_string(hwnd, WM_APP_STATUS, 0, s);
+                }
+            };
             let result = (|| -> Result<(String, usize), String> {
                 let pkg = BackupPackage::open(std::path::Path::new(&backup))
                     .map_err(|e| e.to_string())?;
@@ -223,29 +273,48 @@ mod win {
                 progress("口令验证通过，正在解密索引并恢复文件…".to_string());
                 let options = ExtractOptions { include_recycled: true };
                 let report = pkg
-                    .decrypt_to(&vmk, std::path::Path::new(&out), &options, &mut |ev| match ev {
-                        RecoverEvent::Started { total_entries, to_recover } => {
-                            progress(format!(
-                                "索引已解锁：共 {total_entries} 项，本次恢复 {to_recover} 项。\n正在解密，请勿关闭窗口…"
-                            ));
-                        }
-                        RecoverEvent::EntryStarted { index, total, name } => {
-                            progress(format!("[{index}/{total}] 正在解密：{name}"));
-                        }
-                        RecoverEvent::EntryFinished { index, total, name, ok, message } => {
-                            if !ok {
-                                let reason = message.unwrap_or_else(|| "未知错误".to_string());
-                                progress(format!("[{index}/{total}] 失败：{name}\n{reason}"));
+                    .decrypt_to_cancellable(
+                        &vmk,
+                        std::path::Path::new(&out),
+                        &options,
+                        &cancel,
+                        &mut |ev| match ev {
+                            RecoverEvent::Started { total_entries, to_recover } => {
+                                progress(format!(
+                                    "索引已解锁：共 {total_entries} 项，本次恢复 {to_recover} 项。\n正在解密，关闭窗口将安全取消并保留已完成部分…"
+                                ));
                             }
-                        }
-                        RecoverEvent::Finished { recovered, failed, skipped } => {
-                            progress(format!(
-                                "处理结束：成功 {recovered} 项，失败 {failed} 项，跳过 {skipped} 项。正在写入恢复清单…"
-                            ));
-                        }
-                    })
+                            RecoverEvent::EntryStarted { index, total, name } => {
+                                progress(format!("[{index}/{total}] 正在解密：{name}"));
+                            }
+                            RecoverEvent::EntryFinished { index, total, name, ok, message } => {
+                                if !ok {
+                                    let reason = message.unwrap_or_else(|| "未知错误".to_string());
+                                    progress(format!("[{index}/{total}] 失败：{name}\n{reason}"));
+                                }
+                            }
+                            RecoverEvent::Finished { recovered, failed, skipped } => {
+                                progress(format!(
+                                    "处理结束：成功 {recovered} 项，失败 {failed} 项，跳过 {skipped} 项。正在写入恢复清单…"
+                                ));
+                            }
+                        },
+                    )
                     .map_err(|e| e.to_string())?;
                 let manifest = std::path::Path::new(&out).join(cbx_recover::MANIFEST_FILE_NAME);
+                if report.cancelled {
+                    return Ok((
+                        format!(
+                            "已取消：已在条目边界停止，未继续处理剩余条目。\n已成功恢复 {} 项，失败 {} 项，跳过 {} 项。\n输出位置：{}\n恢复清单：{}\n\n已写出的文件是明文，请妥善保管，勿放入公共/云同步目录。",
+                            report.recovered,
+                            report.failed,
+                            report.skipped,
+                            out,
+                            manifest.display()
+                        ),
+                        2usize,
+                    ));
+                }
                 let msg = format!(
                     "成功解密并校验 {} 项{}。\n输出位置：{}\n恢复清单：{}\n\n解密出的文件是明文，请妥善保管，勿放入公共/云同步目录。",
                     report.recovered,
@@ -292,19 +361,63 @@ mod win {
                 }
                 0
             }
+            WM_APP_INSPECTED => {
+                let result = Box::from_raw(lparam as *mut InspectResult);
+                if let Some(h) = HANDLES.get().copied() {
+                    set_busy(h, false);
+                    set_text(h.summary, &result.text);
+                    if result.hardware_bound {
+                        SendMessageW(
+                            h.recovery_chk as HWND,
+                            BM_SETCHECK,
+                            BST_CHECKED as WPARAM,
+                            0,
+                        );
+                    }
+                    if CLOSE_REQUESTED.swap(false, Ordering::SeqCst) {
+                        // 校验线程已结束，此时销毁窗口不会留下后台 IO。
+                        DestroyWindow(h.main as HWND);
+                    }
+                }
+                0
+            }
             WM_APP_DONE => {
                 let text = Box::from_raw(lparam as *mut String);
                 if let Some(h) = HANDLES.get().copied() {
                     set_busy(h, false);
                     set_text(h.status, &text);
-                    let icon = match wparam {
-                        0 => MB_ICONINFORMATION,
-                        2 => MB_ICONWARNING,
-                        _ => MB_ICONERROR,
-                    };
-                    message_box(h.main, &text, icon);
+                    if CLOSE_REQUESTED.swap(false, Ordering::SeqCst) {
+                        // 工作线程已完成清理并写出恢复清单；现在销毁窗口并退出。
+                        DestroyWindow(h.main as HWND);
+                    } else {
+                        let icon = match wparam {
+                            0 => MB_ICONINFORMATION,
+                            2 => MB_ICONWARNING,
+                            _ => MB_ICONERROR,
+                        };
+                        message_box(h.main, &text, icon);
+                    }
                 }
                 0
+            }
+            WM_CLOSE => {
+                if BUSY.load(Ordering::SeqCst) {
+                    // 忙碌时拦截关闭：请求工作线程在条目边界取消并收尾，
+                    // 由 WM_APP_DONE / WM_APP_INSPECTED 在确认线程结束后销毁窗口。
+                    if !CLOSE_REQUESTED.swap(true, Ordering::SeqCst) {
+                        cancel_token().cancel();
+                        if let Some(h) = HANDLES.get() {
+                            set_text(
+                                h.status,
+                                "正在安全取消：当前文件处理完成后停止并写入恢复清单，随后自动关闭，请稍候…",
+                            );
+                        }
+                    }
+                    0
+                } else {
+                    DestroyWindow(hwnd);
+                    0
+                }
             }
             WM_DESTROY => {
                 PostQuitMessage(0);

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -45,9 +46,16 @@ class CbxHardwareRequired extends CbxException {
   CbxHardwareRequired() : super(17, 'hardware required');
 }
 
+/// Hardware secret mismatch (code 18): the supplied `H` does not match this
+/// vault / hardware binding. Hardware-class failure, never a wrong password:
+/// callers must not increment fail_count, lock, or destroy on this code.
+class CbxHardwareMismatch extends CbxException {
+  CbxHardwareMismatch() : super(18, 'hardware mismatch');
+}
+
 /// FFI binding for `libcbx_core.so` (opaque session handles only; keys never enter Dart).
 class CbxCore {
-  CbxCore._(DynamicLibrary lib)
+  CbxCore._(DynamicLibrary lib, this._libraryPath)
     : _version = lib.lookupFunction<Uint32 Function(), int Function()>(
         'cbx_version',
       ),
@@ -877,19 +885,21 @@ class CbxCore {
   )
   _exportUnbound;
 
+  /// Path used to open this instance; worker isolates reopen the same library
+  /// (each isolate needs its own function pointers / symbol bindings).
+  final String _libraryPath;
+
   static CbxCore? _instance;
 
   /// Process-wide singleton. On Android loads `libcbx_core.so` from jniLibs;
   /// on desktop (tests) honors `CBX_CORE_LIB` or common build paths.
-  /// 桌面端候选顺序：CBX_CORE_LIB 环境变量 → 仓库内 rust/cbx_core/target 相对候选
-  /// → USERPROFILE / LOCALAPPDATA 展开候选（不写死任何本机绝对路径）。
   static CbxCore instance({String? libraryPath}) {
     if (libraryPath == null && _instance != null) return _instance!;
-    final DynamicLibrary lib;
+    final String path;
     if (libraryPath != null) {
-      lib = DynamicLibrary.open(libraryPath);
+      path = libraryPath;
     } else if (Platform.isAndroid) {
-      lib = DynamicLibrary.open('libcbx_core.so');
+      path = 'libcbx_core.so';
     } else {
       final String? env = Platform.environment['CBX_CORE_LIB'];
       final String? userProfile = Platform.environment['USERPROFILE'];
@@ -922,14 +932,12 @@ class CbxCore {
           '$localAppData\\cbx_rust_target\\debug\\cbx_core.dll',
         ],
       ];
-      lib = DynamicLibrary.open(
-        candidates.firstWhere(
-          (p) => File(p).existsSync(),
-          orElse: () => candidates.first,
-        ),
+      path = candidates.firstWhere(
+        (p) => File(p).existsSync(),
+        orElse: () => candidates.first,
       );
     }
-    final core = CbxCore._(lib);
+    final core = CbxCore._(DynamicLibrary.open(path), path);
     if (libraryPath == null) _instance = core;
     return core;
   }
@@ -960,8 +968,12 @@ class CbxCore {
     if (rc == 16) throw CbxDelete();
     if (rc == 15) throw CbxPolicyViolation();
     if (rc == 17) throw CbxHardwareRequired();
+    if (rc == 18) throw CbxHardwareMismatch();
     throw CbxException(rc);
   }
+
+  /// 测试/兼容入口：按 Rust 错误码抛出对应异常（与 FFI 内部 `_check` 同一映射）。
+  static void checkErrorCode(int rc) => _check(rc);
 
   /// Creates a vault; returns `(metaJson, sessionHandle)`.
   ({String metaJson, int handle}) createVault(
@@ -1759,4 +1771,355 @@ class CbxCore {
       arena.releaseAll();
     }
   }
+
+  // ------------------------- worker isolate 异步变体（重 KDF） -------------------------
+  //
+  // 以下操作包含 Argon2id（解锁/预检/建库/改密/重置/设置 duress/delete/恢复密钥槽/
+  // 导出解绑 meta 等），单次可能数百毫秒到数秒，同步 FFI 会阻塞 UI isolate（卡顿/ANR）。
+  // `*Async` 变体在 `Isolate.run` 启动的短命 worker isolate 中重新打开同一动态库并调用
+  // 原同步实现：每个 isolate 各自 lookup 符号；session handle 是进程内 Rust 全局表的
+  // 整数 id，可跨 isolate 使用。异常（含 CbxDelete/CbxDuress/CbxHardwareMismatch 等）
+  // 原样传回调用 isolate。原同步方法保留供测试/兼容与 worker 内部复用。
+  //
+  // 注意：worker 闭包只能捕获可发送值（String / Uint8List / int / bool），
+  // 不能捕获 `this`（含 NativeFunction 指针），所以先取本地 `lib` 再 `Isolate.run`。
+
+  Future<({String metaJson, int handle})> createVaultAsync(
+    String password, {
+    int mKib = 262144,
+    int t = 4,
+    int p = 2,
+  }) {
+    final String lib = _libraryPath;
+    return Isolate.run(() => _wCreateVault(lib, password, mKib, t, p));
+  }
+
+  Future<String> addRecoverySlotAsync(
+    int handle,
+    String metaJson,
+    String recoveryKey,
+  ) {
+    final String lib = _libraryPath;
+    return Isolate.run(
+      () => _wAddRecoverySlot(lib, handle, metaJson, recoveryKey),
+    );
+  }
+
+  Future<int> unlockAsync(String metaJson, String password) {
+    final String lib = _libraryPath;
+    return Isolate.run(() => _wUnlock(lib, metaJson, password));
+  }
+
+  Future<int> unlockWithRecoveryAsync(String metaJson, String recoveryKey) {
+    final String lib = _libraryPath;
+    return Isolate.run(() => _wUnlockWithRecovery(lib, metaJson, recoveryKey));
+  }
+
+  Future<String> setDuressAsync(String metaJson, String duressPassword) {
+    final String lib = _libraryPath;
+    return Isolate.run(() => _wSetDuress(lib, metaJson, duressPassword));
+  }
+
+  Future<String> setDeleteAsync(String metaJson, String deletePassword) {
+    final String lib = _libraryPath;
+    return Isolate.run(() => _wSetDelete(lib, metaJson, deletePassword));
+  }
+
+  Future<String> changePasswordAsync(
+    int handle,
+    String metaJson,
+    String oldPw,
+    String newPw,
+  ) {
+    final String lib = _libraryPath;
+    return Isolate.run(
+      () => _wChangePassword(lib, handle, metaJson, oldPw, newPw),
+    );
+  }
+
+  Future<void> precheckPasswordAsync(String metaJson, String password) {
+    final String lib = _libraryPath;
+    return Isolate.run(() => _wPrecheckPassword(lib, metaJson, password));
+  }
+
+  Future<({String metaJson, int handle})> createVaultV2Async(
+    String password,
+    String vaultId,
+    Uint8List hwSecret,
+    String hardwareSlotJson, {
+    int mKib = 262144,
+    int t = 4,
+    int p = 2,
+  }) {
+    final String lib = _libraryPath;
+    return Isolate.run(
+      () => _wCreateVaultV2(
+        lib,
+        password,
+        vaultId,
+        hwSecret,
+        hardwareSlotJson,
+        mKib,
+        t,
+        p,
+      ),
+    );
+  }
+
+  Future<int> unlockV2Async(
+    String metaJson,
+    String password,
+    Uint8List hwSecret,
+  ) {
+    final String lib = _libraryPath;
+    return Isolate.run(
+      () => _wUnlockV2(lib, metaJson, password, hwSecret),
+    );
+  }
+
+  Future<String> enableHardwareAsync(
+    int handle,
+    String metaJson,
+    String password,
+    Uint8List hwSecret,
+    String hardwareSlotJson,
+    String newVaultId,
+  ) {
+    final String lib = _libraryPath;
+    return Isolate.run(
+      () => _wEnableHardware(
+        lib,
+        handle,
+        metaJson,
+        password,
+        hwSecret,
+        hardwareSlotJson,
+        newVaultId,
+      ),
+    );
+  }
+
+  Future<String> changePasswordV2Async(
+    int handle,
+    String metaJson,
+    Uint8List hwSecret,
+    String oldPw,
+    String newPw,
+  ) {
+    final String lib = _libraryPath;
+    return Isolate.run(
+      () => _wChangePasswordV2(lib, handle, metaJson, hwSecret, oldPw, newPw),
+    );
+  }
+
+  Future<String> resetPasswordAsync(
+    int handle,
+    String metaJson,
+    String newPw, {
+    Uint8List? hwSecret,
+    String? hardwareSlotJson,
+    String? newVaultId,
+  }) {
+    final bool anyHw =
+        hwSecret != null || hardwareSlotJson != null || newVaultId != null;
+    final bool allHw =
+        hwSecret != null && hardwareSlotJson != null && newVaultId != null;
+    if (anyHw && !allHw) {
+      return Future<String>.error(
+        ArgumentError(
+          'resetPassword: hwSecret、hardwareSlotJson、newVaultId 必须同时提供或同时省略',
+        ),
+      );
+    }
+    final String lib = _libraryPath;
+    return Isolate.run(
+      () => _wResetPassword(
+        lib,
+        handle,
+        metaJson,
+        newPw,
+        hwSecret,
+        hardwareSlotJson,
+        newVaultId,
+      ),
+    );
+  }
+
+  Future<String> setDuressV2Async(
+    String metaJson,
+    Uint8List hwSecret,
+    String duressPassword,
+  ) {
+    final String lib = _libraryPath;
+    return Isolate.run(
+      () => _wSetDuressV2(lib, metaJson, hwSecret, duressPassword),
+    );
+  }
+
+  Future<String> setDeleteV2Async(
+    String metaJson,
+    Uint8List hwSecret,
+    String deletePassword,
+  ) {
+    final String lib = _libraryPath;
+    return Isolate.run(
+      () => _wSetDeleteV2(lib, metaJson, hwSecret, deletePassword),
+    );
+  }
+
+  Future<String> exportUnboundMetaAsync(
+    int handle,
+    String metaJson,
+    String password, {
+    Uint8List? hwSecret,
+  }) {
+    final String lib = _libraryPath;
+    return Isolate.run(
+      () => _wExportUnboundMeta(lib, handle, metaJson, password, hwSecret),
+    );
+  }
 }
+
+// ---- worker isolate 顶层入口：每个 isolate 重新打开动态库并取符号 ----
+
+CbxCore _wCore(String libraryPath) => CbxCore.instance(libraryPath: libraryPath);
+
+({String metaJson, int handle}) _wCreateVault(
+  String lib,
+  String password,
+  int mKib,
+  int t,
+  int p,
+) => _wCore(lib).createVault(password, mKib: mKib, t: t, p: p);
+
+String _wAddRecoverySlot(
+  String lib,
+  int handle,
+  String metaJson,
+  String recoveryKey,
+) => _wCore(lib).addRecoverySlot(handle, metaJson, recoveryKey);
+
+int _wUnlock(String lib, String metaJson, String password) =>
+    _wCore(lib).unlock(metaJson, password);
+
+int _wUnlockWithRecovery(String lib, String metaJson, String recoveryKey) =>
+    _wCore(lib).unlockWithRecovery(metaJson, recoveryKey);
+
+String _wSetDuress(String lib, String metaJson, String duressPassword) =>
+    _wCore(lib).setDuress(metaJson, duressPassword);
+
+String _wSetDelete(String lib, String metaJson, String deletePassword) =>
+    _wCore(lib).setDelete(metaJson, deletePassword);
+
+String _wChangePassword(
+  String lib,
+  int handle,
+  String metaJson,
+  String oldPw,
+  String newPw,
+) => _wCore(lib).changePassword(handle, metaJson, oldPw, newPw);
+
+void _wPrecheckPassword(String lib, String metaJson, String password) =>
+    _wCore(lib).precheckPassword(metaJson, password);
+
+({String metaJson, int handle}) _wCreateVaultV2(
+  String lib,
+  String password,
+  String vaultId,
+  Uint8List hwSecret,
+  String hardwareSlotJson,
+  int mKib,
+  int t,
+  int p,
+) => _wCore(lib).createVaultV2(
+  password,
+  vaultId,
+  hwSecret,
+  hardwareSlotJson,
+  mKib: mKib,
+  t: t,
+  p: p,
+);
+
+int _wUnlockV2(
+  String lib,
+  String metaJson,
+  String password,
+  Uint8List hwSecret,
+) => _wCore(lib).unlockV2(metaJson, password, hwSecret);
+
+String _wEnableHardware(
+  String lib,
+  int handle,
+  String metaJson,
+  String password,
+  Uint8List hwSecret,
+  String hardwareSlotJson,
+  String newVaultId,
+) => _wCore(lib).enableHardware(
+  handle,
+  metaJson,
+  password,
+  hwSecret,
+  hardwareSlotJson,
+  newVaultId,
+);
+
+String _wChangePasswordV2(
+  String lib,
+  int handle,
+  String metaJson,
+  Uint8List hwSecret,
+  String oldPw,
+  String newPw,
+) => _wCore(lib).changePasswordV2(
+  handle,
+  metaJson,
+  hwSecret,
+  oldPw,
+  newPw,
+);
+
+String _wResetPassword(
+  String lib,
+  int handle,
+  String metaJson,
+  String newPw,
+  Uint8List? hwSecret,
+  String? hardwareSlotJson,
+  String? newVaultId,
+) => _wCore(lib).resetPassword(
+  handle,
+  metaJson,
+  newPw,
+  hwSecret: hwSecret,
+  hardwareSlotJson: hardwareSlotJson,
+  newVaultId: newVaultId,
+);
+
+String _wSetDuressV2(
+  String lib,
+  String metaJson,
+  Uint8List hwSecret,
+  String duressPassword,
+) => _wCore(lib).setDuressV2(metaJson, hwSecret, duressPassword);
+
+String _wSetDeleteV2(
+  String lib,
+  String metaJson,
+  Uint8List hwSecret,
+  String deletePassword,
+) => _wCore(lib).setDeleteV2(metaJson, hwSecret, deletePassword);
+
+String _wExportUnboundMeta(
+  String lib,
+  int handle,
+  String metaJson,
+  String password,
+  Uint8List? hwSecret,
+) => _wCore(lib).exportUnboundMeta(
+  handle,
+  metaJson,
+  password,
+  hwSecret: hwSecret,
+);

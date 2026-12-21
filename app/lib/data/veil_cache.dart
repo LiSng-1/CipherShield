@@ -11,9 +11,14 @@ class VeilCache {
   final int maxBytes;
   final LinkedHashMap<String, Uint8List> _map = LinkedHashMap<String, Uint8List>();
   int _bytes = 0;
+  int _epoch = 0;
 
   int get byteLength => _bytes;
   int get length => _map.length;
+
+  /// 清空代际：每次 [clear] 递增。在途后处理渲染发起时记录此值，
+  /// 完成时若代际已变化（锁定/切库/登出已清空缓存）则不得再回填明文结果。
+  int get epoch => _epoch;
 
   /// 命中返回并刷新 LRU 顺序；未命中返回 null。
   Uint8List? peek(String key) {
@@ -36,9 +41,27 @@ class VeilCache {
     }
   }
 
+  /// 移除单个完整 key（`entryId|style|width`）。
+  void remove(String key) {
+    final Uint8List? old = _map.remove(key);
+    if (old != null) _bytes -= old.length;
+  }
+
+  /// 移除某个条目派生出的全部遮挡预览结果（key 为 `entryId|...` 或裸 entryId）。
+  void removeByEntry(String entryId) {
+    final String prefix = '$entryId|';
+    final List<String> stale = _map.keys
+        .where((String k) => k == entryId || k.startsWith(prefix))
+        .toList(growable: false);
+    for (final String k in stale) {
+      remove(k);
+    }
+  }
+
   void clear() {
     _map.clear();
     _bytes = 0;
+    _epoch++;
   }
 }
 

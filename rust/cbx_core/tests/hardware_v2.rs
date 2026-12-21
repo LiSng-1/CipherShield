@@ -2006,6 +2006,138 @@ fn ffi_null_pointer_and_argument_validation() {
     let _ = (&mut v1m, &rk);
 }
 
+// ------------------------- 12b. FFI: maintenance ownership binding -------------------------
+
+#[test]
+fn ffi_maintenance_ownership_is_bound_to_session_vault() {
+    let _g = serial();
+    let start_count = cbx_session_count();
+
+    // 两个独立的 v2 库（各自 vault_id / VMK / 密码槽 / 恢复槽）。
+    let (mut ma, vma) = v2();
+    let rk_a = generate_recovery_key().unwrap();
+    ma.add_recovery_slot(&vma, &rk_a).unwrap();
+    let meta_a = json_of(&ma);
+    let (mut mb, vmb) = create_vault_v2(PW, T, ID_B, &H_A, hw_slot(2)).unwrap();
+    let rk_b = generate_recovery_key().unwrap();
+    mb.add_recovery_slot(&vmb, &rk_b).unwrap();
+    let meta_b = json_of(&mb);
+
+    let (rc, h_pw_a) = ffi_unlock_v2(&meta_a, PW, Some(&H_A));
+    assert_eq!(rc, 0);
+    let (rc, h_rec_a) = ffi_unlock_recovery(&meta_a, &rk_a);
+    assert_eq!(rc, 0);
+    let (rc, h_rec_b) = ffi_unlock_recovery(&meta_b, &rk_b);
+    assert_eq!(rc, 0);
+
+    let slot3_json = hw_slot_json(3);
+    let rk_new = generate_recovery_key().unwrap();
+
+    // 重置必须来自恢复密钥会话：本库的密码会话也不能重置（13），且无输出。
+    let (rc, out) = ffi_reset_password(h_pw_a, &meta_a, PW_NEW, Some(&H_B), Some(&slot3_json), Some(ID_A));
+    assert_eq!(rc, 13, "password-opened session must not reset the password slot");
+    assert!(out.is_none());
+    // 恢复会话的 vault_id 与目标不一致 → 6。
+    let (rc, out) = ffi_reset_password(h_rec_a, &meta_b, PW_NEW, Some(&H_B), Some(&slot3_json), Some(ID_B));
+    assert_eq!(rc, 6, "cross-vault recovery reset must be rejected");
+    assert!(out.is_none());
+    let (rc, out) = ffi_reset_password(h_rec_b, &meta_a, PW_NEW, Some(&H_B), Some(&slot3_json), Some(ID_A));
+    assert_eq!(rc, 6);
+    assert!(out.is_none());
+
+    // add_recovery：跨库密码会话 / 恢复会话都 → 6，且无输出。
+    let (rc, out) = ffi_add_recovery(h_pw_a, &meta_b, &rk_new);
+    assert_eq!(rc, 6, "cross-vault add_recovery (password session) must be rejected");
+    assert!(out.is_none());
+    let (rc, out) = ffi_add_recovery(h_rec_a, &meta_b, &rk_new);
+    assert_eq!(rc, 6, "cross-vault add_recovery (recovery session) must be rejected");
+    assert!(out.is_none());
+    // 无效/已关闭句柄仍是 13。
+    let (rc, out) = ffi_add_recovery(0, &meta_a, &rk_new);
+    assert_eq!(rc, 13);
+    assert!(out.is_none());
+
+    // 即使伪造出相同 vault_id，只要来源槽位不是目标 meta 的槽位就必须拒绝
+    // （会话 VMK 不属于目标 meta）。
+    let mut forged_v = val_of(&mb);
+    forged_v["vault_id"] = serde_json::json!(ID_A);
+    let forged = str_of(&forged_v);
+    let (rc, out) = ffi_add_recovery(h_pw_a, &forged, &rk_new);
+    assert_eq!(rc, 6, "same vault_id but different password slot must be rejected");
+    assert!(out.is_none());
+    let (rc, out) = ffi_add_recovery(h_rec_a, &forged, &rk_new);
+    assert_eq!(rc, 6, "same vault_id but different recovery slot must be rejected");
+    assert!(out.is_none());
+    let (rc, out) = ffi_reset_password(h_rec_a, &forged, PW_NEW, Some(&H_B), Some(&slot3_json), Some(ID_A));
+    assert_eq!(rc, 6, "same vault_id but different recovery slot must be rejected");
+    assert!(out.is_none());
+
+    // 本库合法路径：密码会话可加恢复槽；用新恢复密钥打开的会话可重置本库。
+    let (rc, added) = ffi_add_recovery(h_pw_a, &meta_a, &rk_new);
+    assert_eq!(rc, 0);
+    let new_meta_a = added.unwrap();
+    let (rc, h_rec_new) = ffi_unlock_recovery(&new_meta_a, &rk_new);
+    assert_eq!(rc, 0);
+    let (rc, reset_meta) =
+        ffi_reset_password(h_rec_new, &new_meta_a, PW_NEW, Some(&H_B), Some(&slot3_json), Some(ID_A));
+    assert_eq!(rc, 0, "recovery session opened from the same recovery slot may reset");
+    assert!(reset_meta.is_some());
+
+    // v1：密码会话不能重置；恢复会话只能重置自己所属的库。
+    let (mut v1a, va) = create_vault(PW, T).unwrap();
+    let rk_v1a = generate_recovery_key().unwrap();
+    v1a.add_recovery_slot(&va, &rk_v1a).unwrap();
+    let v1a_json = json_of(&v1a);
+    let (mut v1b, vb) = create_vault(PW, T).unwrap();
+    let rk_v1b = generate_recovery_key().unwrap();
+    v1b.add_recovery_slot(&vb, &rk_v1b).unwrap();
+    let v1b_json = json_of(&v1b);
+    let (rc, h_v1a_pw) = ffi_unlock(&v1a_json, PW);
+    assert_eq!(rc, 0);
+    let (rc, h_v1a_rec) = ffi_unlock_recovery(&v1a_json, &rk_v1a);
+    assert_eq!(rc, 0);
+    let (rc, out) = ffi_reset_password(h_v1a_pw, &v1a_json, PW_NEW, None, None, None);
+    assert_eq!(rc, 13, "v1 password-opened session must not reset");
+    assert!(out.is_none());
+    let (rc, out) = ffi_reset_password(h_v1a_rec, &v1b_json, PW_NEW, None, None, None);
+    assert_eq!(rc, 6, "v1 cross-vault recovery reset must be rejected");
+    assert!(out.is_none());
+    let (rc, out) = ffi_add_recovery(h_v1a_rec, &v1b_json, &rk_new);
+    assert_eq!(rc, 6, "v1 cross-vault add_recovery must be rejected");
+    assert!(out.is_none());
+    let (rc, out) = ffi_reset_password(h_v1a_rec, &v1a_json, PW_NEW, None, None, None);
+    assert_eq!(rc, 0, "v1 recovery session resets its own vault");
+    assert!(out.is_some());
+
+    // 旧 v1 没有 vault_id 时退化为恢复槽指纹校验：同一恢复槽的会话仍可重置，
+    // 另一恢复槽/另一库仍不行。
+    let mut legacy = v1a.clone();
+    legacy.vault_id = String::new();
+    legacy.fail_count = 3;
+    let legacy_json = json_of(&legacy);
+    let (rc, h_legacy_rec) = ffi_unlock_recovery(&legacy_json, &rk_v1a);
+    assert_eq!(rc, 0);
+    let (rc, legacy_reset) =
+        ffi_reset_password(h_legacy_rec, &legacy_json, "legacy-new-password", None, None, None);
+    assert_eq!(rc, 0, "empty v1 vault_id must fall back to the recovery-slot fingerprint");
+    assert!(legacy_reset.is_some());
+    let mut legacy_b = v1b.clone();
+    legacy_b.vault_id = String::new();
+    let legacy_b_json = json_of(&legacy_b);
+    let (rc, out) = ffi_reset_password(h_legacy_rec, &legacy_b_json, "legacy-new-password", None, None, None);
+    assert_eq!(rc, 6, "empty v1 vault_id of another vault must still be rejected");
+    assert!(out.is_none());
+    // 同一恢复槽（即使目标带原 vault_id）仍属于同一库，允许重置。
+    let (rc, out) = ffi_reset_password(h_legacy_rec, &v1a_json, "legacy-new-password", None, None, None);
+    assert_eq!(rc, 0);
+    assert!(out.is_some());
+
+    for h in [h_pw_a, h_rec_a, h_rec_b, h_rec_new, h_v1a_pw, h_v1a_rec, h_legacy_rec] {
+        assert_eq!(ffi_close(h), 0);
+    }
+    assert_eq!(cbx_session_count(), start_count);
+}
+
 // ------------------------- 13. architecture / source invariants -------------------------
 
 #[test]
@@ -2013,7 +2145,8 @@ fn architecture_v2_source_invariants() {
     let _g = serial();
     let ffi_src = include_str!("../src/ffi.rs");
     // Exactly five session-opening paths (v1 create/unlock, recovery, v2 create/unlock).
-    assert_eq!(ffi_src.matches("session::open(vmk)").count(), 5);
+    // Each binds the VMK to the source meta (origin + vault id + slot fingerprint).
+    assert_eq!(ffi_src.matches("session::open_with(vmk,").count(), 5);
     for name in [
         "cbx_create_vault(",
         "cbx_unlock(",

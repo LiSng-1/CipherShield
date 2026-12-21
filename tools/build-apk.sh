@@ -55,5 +55,9 @@ fi
 # FLUTTER_STORAGE_BASE_URL 默认不设置（开源构建走 Flutter 官方默认源；本地镜像/弱网环境自行 export）。
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy 2>/dev/null || true
 
+# 版本号单一来源：pubspec → version.g.dart（「关于」页显示与降级检测常量）
+PY_BIN="python"; command -v python >/dev/null 2>&1 || PY_BIN="python3"
+"$PY_BIN" "$(dirname "$0")/gen-version.py"
+
 echo "==> flutter build apk --$MODE --target-platform $TARGET"
 time "$FLUTTER" build apk "--$MODE" --target-platform "$TARGET"

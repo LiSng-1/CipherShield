@@ -4,7 +4,8 @@ import '../ui/theme/app_transition.dart';
 import '../ui/widgets/preview_veil.dart';
 
 /// 当前 APK versionCode（pubspec version 的 `+N`），用于 lastSeenVersionCode 降级检测。
-const int kAppVersionCode = 15;
+/// 单一来源：tools/gen-version.py 从 app/pubspec.yaml 生成 version.g.dart（勿手改）。
+export 'version.g.dart' show kAppVersionCode;
 
 /// 50+ 项 AppSettings 全量数据模型（字段名/默认值对齐旧版 AppSettings.kt，见 docs/01 §11）。
 /// M1 使用可变模型 + JSON 快照持久化；Riverpod 层通过 `SettingsNotifier.set` 触发整体替换。
@@ -77,7 +78,13 @@ class AppSettings {
     this.sortField = 'date',
     this.sortDir = 'desc',
     this.lastSeenVersionCode = 0,
-  }) : loopEntryIds = loopEntryIds ?? <String>[];
+    List<String>? capsuleHiddenIds,
+    List<String>? capsuleOrder,
+    String? customCapsulesJson,
+  }) : loopEntryIds = loopEntryIds ?? <String>[],
+       capsuleHiddenIds = capsuleHiddenIds ?? <String>[],
+       capsuleOrder = capsuleOrder ?? <String>[],
+       customCapsulesJson = customCapsulesJson ?? '[]';
 
   // 外观
   String themeMode;
@@ -161,6 +168,18 @@ class AppSettings {
   String sortDir;
   int lastSeenVersionCode;
 
+  /// 相册分类胶囊（docs/18）：已隐藏的**预设**胶囊 id（预设不可删，只可隐藏）。
+  /// 老配置缺失/类型损坏 → 空数组（全部显示）。
+  List<String> capsuleHiddenIds;
+
+  /// 分类胶囊显示顺序（预设 + 自定义 id 全量排序）。空 = 目录默认顺序；
+  /// 含未知/重复 id 时解析侧丢弃（data/capsules.dart resolveFullOrder）。
+  List<String> capsuleOrder;
+
+  /// 自定义胶囊 JSON 数组（整体存串，兼容 pick 模式）。整串损坏 → '[]'
+  /// 降级为纯预设，见 data/capsules.dart decodeCustomCapsules。
+  String customCapsulesJson;
+
   static const int schemaVersion = 1;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -226,12 +245,15 @@ class AppSettings {
     'subtitlesEnabled': subtitlesEnabled,
     'loudnessBoostDb': loudnessBoostDb,
     'loopEntryIds': loopEntryIds,
-    // 其他（5）
+    // 其他（8）
     'importMoveEnabled': importMoveEnabled,
     'ruleLargeMb': ruleLargeMb,
     'sortField': sortField,
     'sortDir': sortDir,
     'lastSeenVersionCode': lastSeenVersionCode,
+    'capsuleHiddenIds': capsuleHiddenIds,
+    'capsuleOrder': capsuleOrder,
+    'customCapsulesJson': customCapsulesJson,
   };
 
   /// 主题模式仅接受 light / dark / system，其余值回退 light。
@@ -259,6 +281,14 @@ class AppSettings {
       if (T == double && v is num) return v.toDouble() as T;
       if (T == int && v is num) return v.toInt() as T;
       return fallback;
+    }
+
+    // 列表字段容错读取（胶囊顺序/隐藏用）：非数组（含 null/字符串/数字）
+    // 回退空数组，数组内非字符串元素直接丢弃；老配置缺失该字段同样回默认。
+    List<String> strList(String key) {
+      final dynamic v = json[key];
+      if (v is! List<dynamic>) return <String>[];
+      return <String>[for (final dynamic e in v) if (e is String) e];
     }
 
     return AppSettings(
@@ -362,6 +392,12 @@ class AppSettings {
       sortField: pick('sortField', d.sortField),
       sortDir: pick('sortDir', d.sortDir),
       lastSeenVersionCode: pick('lastSeenVersionCode', d.lastSeenVersionCode),
+      // 分类胶囊三字段（docs/18 §4）：缺失/类型损坏一律回默认值，老配置读入不崩溃。
+      capsuleHiddenIds: strList('capsuleHiddenIds'),
+      capsuleOrder: strList('capsuleOrder'),
+      customCapsulesJson: json['customCapsulesJson'] is String
+          ? json['customCapsulesJson'] as String
+          : d.customCapsulesJson,
     );
   }
 
@@ -430,5 +466,8 @@ class AppSettings {
     'sortField',
     'sortDir',
     'lastSeenVersionCode',
+    'capsuleHiddenIds',
+    'capsuleOrder',
+    'customCapsulesJson',
   ];
 }

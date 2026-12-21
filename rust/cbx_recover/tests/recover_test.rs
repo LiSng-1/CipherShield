@@ -8,8 +8,8 @@ use cbx_core::index::encrypt_index;
 use cbx_core::kdf::KdfParams;
 use cbx_core::vault::{create_vault, HardwareSlot};
 use cbx_recover::{
-    fmt_bytes, format_listing, sanitize_file_name, BackupPackage, ExtractOptions, RecoverEvent,
-    MANIFEST_FILE_NAME,
+    fmt_bytes, format_listing, input_policy, sanitize_file_name, BackupPackage, CancelToken,
+    ExtractOptions, RecoverEvent, MANIFEST_FILE_NAME,
 };
 
 const PW: &str = "Old-A-Password-2026";
@@ -237,6 +237,7 @@ fn decrypt_restores_plaintext_files_by_kind_with_manifest() {
 
     assert_eq!(events_started, 1);
     assert_eq!(events_finished, 5);
+    assert!(!report.cancelled);
     assert_eq!(report.recovered, 4);
     assert_eq!(report.failed, 1);
     assert_eq!(report.skipped, 0);
@@ -383,6 +384,116 @@ fn untouched_empty_vault_backup_without_index_is_a_valid_zero_item_recovery() {
     assert_eq!(report.failed, 0);
     assert_eq!(report.entries_total, 0);
     let manifest = read_json(&out.join(MANIFEST_FILE_NAME));
+    assert_eq!(manifest["recovered"], 0);
+    assert_eq!(manifest["files"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn gui_secret_input_preserves_spaces_and_spaced_password_unlocks_verbatim() {
+    // 旧 GUI 对所有输入框 trim；口令必须原样保留，路径仍可 trim。
+    assert_eq!(input_policy::secret_input("  pass word  "), "  pass word  ");
+    assert_eq!(input_policy::secret_input(" leading"), " leading");
+    assert_eq!(input_policy::secret_input("trailing "), "trailing ");
+    assert_eq!(
+        input_policy::path_input("  C:\\backup\\X.cbbx \r\n"),
+        "C:\\backup\\X.cbbx"
+    );
+    assert_eq!(input_policy::path_input("   "), "");
+
+    // 真正带首尾空格的主密码：App 原样保存；GUI 原样传入才能解开。
+    let fx = make_fixture(false);
+    let spaced = "  spaced password  ";
+    let (mut meta, vmk) = create_vault(spaced, KdfParams::TEST).unwrap();
+    meta.add_recovery_slot(&vmk, RECOVERY).unwrap();
+    let unbound = meta.export_unbound(&vmk, spaced, None).unwrap();
+    let meta_json = unbound.to_json().unwrap();
+    let backup = fx.root.join("spaced_password.cbbx");
+    let f = File::create(&backup).unwrap();
+    let mut w = BackupWriter::new(f).unwrap();
+    w.add("vault.meta", meta_json.as_bytes()).unwrap();
+    w.finish().unwrap();
+
+    let pkg = BackupPackage::open(&backup).unwrap();
+    let unlocked = pkg.unlock_password(input_policy::secret_input(spaced)).unwrap();
+    assert!(pkg.list(&unlocked).unwrap().entries.is_empty());
+    // 对照：旧逻辑 trim 后的口令会解不开。
+    assert!(pkg.unlock_password(spaced.trim()).is_err());
+}
+
+#[test]
+fn cancellation_stops_at_entry_boundary_cleans_temp_and_writes_manifest() {
+    let fx = make_fixture(false);
+    let pkg = BackupPackage::open(&fx.backup).unwrap();
+    let vmk = pkg.unlock_password(PW).unwrap();
+    let out = fx.root.join("recovered_cancelled");
+    let cancel = CancelToken::new();
+    let cancel_on_first = cancel.clone();
+    let report = pkg
+        .decrypt_to_cancellable(
+            &vmk,
+            &out,
+            &ExtractOptions::default(),
+            &cancel,
+            &mut |ev| {
+                if let RecoverEvent::EntryFinished { index, .. } = ev {
+                    // 模拟 GUI 在恢复进行中（第一个文件完成后）点击关闭。
+                    if index == 1 {
+                        cancel_on_first.cancel();
+                    }
+                }
+            },
+        )
+        .unwrap();
+
+    assert!(report.cancelled);
+    assert_eq!(report.entries_total, 5);
+    assert_eq!(report.recovered, 1);
+    assert_eq!(report.failed, 0);
+    assert_eq!(report.skipped, 0);
+    // 只处理了第一个条目，后续条目未开始。
+    assert_eq!(fs::read(out.join("图片").join("photo.jpg")).unwrap(), fx.photo);
+    assert!(!out.join("回收站").exists());
+    assert!(!out.join("文件").exists());
+    // 没有 .cbx-part 明文半成品。
+    for p in walk(&out) {
+        assert!(
+            !p.to_string_lossy().ends_with(".cbx-part"),
+            "leftover temp: {}",
+            p.display()
+        );
+    }
+    // 恢复清单仍会写出，标记 cancelled 且只记录已完成的文件。
+    let manifest = read_json(&out.join(MANIFEST_FILE_NAME));
+    assert_eq!(manifest["cancelled"], true);
+    assert_eq!(manifest["recovered"], 1);
+    assert_eq!(manifest["failed"], 0);
+    assert_eq!(manifest["files"].as_array().unwrap().len(), 1);
+    assert_eq!(manifest["files"][0]["id"], "id-photo");
+}
+
+#[test]
+fn pre_cancelled_recovery_writes_manifest_and_no_plaintext() {
+    let fx = make_fixture(false);
+    let pkg = BackupPackage::open(&fx.backup).unwrap();
+    let vmk = pkg.unlock_password(PW).unwrap();
+    let out = fx.root.join("recovered_precancelled");
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let report = pkg
+        .decrypt_to_cancellable(&vmk, &out, &ExtractOptions::default(), &cancel, &mut |_| {})
+        .unwrap();
+    assert!(report.cancelled);
+    assert_eq!(report.entries_total, 5);
+    assert_eq!(report.recovered, 0);
+    assert_eq!(report.failed, 0);
+    let files = walk(&out);
+    assert_eq!(files.len(), 1, "only manifest expected: {files:?}");
+    assert_eq!(
+        files[0].file_name().unwrap().to_string_lossy(),
+        MANIFEST_FILE_NAME
+    );
+    let manifest = read_json(&out.join(MANIFEST_FILE_NAME));
+    assert_eq!(manifest["cancelled"], true);
     assert_eq!(manifest["recovered"], 0);
     assert_eq!(manifest["files"].as_array().unwrap().len(), 0);
 }

@@ -33,6 +33,26 @@ class ExportOutcome {
   final String? warning;
 }
 
+/// 导出审计日志出口；默认写 [SecurityLog.append]，测试可注入以校验内容。
+typedef ExportAuditLogger = Future<void> Function(String type, {String detail});
+
+/// 生成 `op_export_plain` 的 detail：只记录非敏感字段。
+///
+/// incidents.jsonl 未加密，绝不能包含文件名、相簿名、来源路径等用户内容；
+/// 这里只允许出现条目 id、写出字节数、是否剥离 EXIF 以及固定的格式提示码。
+String exportAuditDetail({
+  required String entryId,
+  required int bytesWritten,
+  required bool exifStripped,
+  bool formatWarning = false,
+}) {
+  final StringBuffer buf = StringBuffer(
+    'id=$entryId bytes=$bytesWritten exif_stripped=$exifStripped',
+  );
+  if (formatWarning) buf.write(' warning=exif_unsupported');
+  return buf.toString();
+}
+
 /// 导出失败（面向用户的可读原因）。
 class ExportException implements Exception {
   const ExportException(this.message);
@@ -213,8 +233,14 @@ Future<ExportOutcome> exportEntry({
   int chunkSize = 256 * 1024,
   int imageDecodeMaxBytes = kExportImageDecodeMaxBytes,
   void Function(ExportProgress progress)? onProgress,
+  ExportAuditLogger? auditLog,
 }) async {
   int written = 0;
+  void audit(String detail) {
+    final ExportAuditLogger log = auditLog ?? SecurityLog.append;
+    unawaited(log('op_export_plain', detail: detail));
+  }
+
   try {
     String? warning;
     if (stripExif && entry.kind == EntryKind.image) {
@@ -249,10 +275,11 @@ Future<ExportOutcome> exportEntry({
           );
         }
         await sink.close();
-        unawaited(
-          SecurityLog.append(
-            'op_export_plain',
-            detail: '${entry.fileName}（$written 字节，已剥离 EXIF）',
+        audit(
+          exportAuditDetail(
+            entryId: entry.id,
+            bytesWritten: written,
+            exifStripped: true,
           ),
         );
         return ExportOutcome(bytesWritten: written, exifStripped: true);
@@ -282,10 +309,12 @@ Future<ExportOutcome> exportEntry({
         streamClosed = true;
       }
     }
-    unawaited(
-      SecurityLog.append(
-        'op_export_plain',
-        detail: '${entry.fileName}（$written 字节${warning == null ? '' : '，$warning'}）',
+    audit(
+      exportAuditDetail(
+        entryId: entry.id,
+        bytesWritten: written,
+        exifStripped: false,
+        formatWarning: warning != null,
       ),
     );
     return ExportOutcome(

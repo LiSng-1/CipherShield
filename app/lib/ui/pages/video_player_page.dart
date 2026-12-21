@@ -21,6 +21,7 @@ import '../ds/ds_misc.dart';
 import '../scrub_session.dart';
 import '../theme/ds_tokens.dart';
 import '../video_diag.dart';
+import '../widgets/album_sheets.dart';
 import '../widgets/export_sheet.dart';
 import '../widgets/precision_scrub_bar.dart';
 import '../widgets/settings_sheet.dart';
@@ -67,6 +68,8 @@ IconData seekStepIcon(int stepSeconds, {required bool forward}) {
 /// 也不被其他 App 的焦点变化暂停；后台/小窗由本页生命周期策略接管）+
 /// PIP 小窗（autoPipEnabled 自动进入 + 控制条手动进入）；小窗 RemoteAction 提供
 /// 快退/播放·暂停/快进（设备允许 5 个时附加上一集/下一集），播放暂停图标随真实播放态同步切换。
+/// F14 相簿（对齐图片查看器）：顶部显示当前条目相簿归属状态（未加入/相簿名），
+/// 「移入相簿」按钮打开与图片侧共用的 showMoveToAlbumSheet（albumIds 数据层通用）。
 ///
 /// 通知栏媒体控制：MediaSession + MediaStyle 通知（标题为通用文案，不泄露文件名），
 /// 通知栏/耳机/蓝牙的播放暂停、上一集下一集、seek 经 MediaBridge 回传本页执行。
@@ -139,6 +142,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   bool _pipSupported = false;
   bool _inPip = false;
   bool _mediaKeepAliveOn = false;
+  // 切集/重开进行中：旧控制器已临时释放、新播放状态尚未确定。期间保留已有的
+  // 媒体保活（不因 _syncPipState 的临时 playing=false 清掉），待新状态确定后收尾。
+  bool _openPending = false;
   double _appliedLoudnessDb = -1;
   String _mediaSig = '';
   String _pipSig = '';
@@ -205,6 +211,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     } catch (_) {
       // 页面正在销毁时进度写入失败不应影响退出/后续页面。
     }
+    _openPending = false;
     _release();
     unawaited(_pip.setAutoPip(enabled: false, width: 16, height: 9));
     unawaited(
@@ -227,7 +234,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     if (inPip) _onPipChanged();
   }
 
-  void _release() {
+  /// 释放当前播放器与相关资源。
+  /// [keepMediaKeepAlive] 仅用于切集/重开的临时释放：保留已有的 `mediaKeepAlive`
+  /// 直到 [_open] 成功或失败后由 [_syncPipState] 按真实状态收尾；页面销毁
+  /// （dispose）必须用默认的 false，确保真正退出时立即清掉保活。
+  void _release({bool keepMediaKeepAlive = false}) {
     // 任何挂起中的 _open 在恢复后都会因 token 不一致/未挂载而立即退出并清理自己创建的控制器。
     _openToken++;
     final VideoPlayerController? old = _c;
@@ -262,7 +273,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     _seekBufferWatch = null;
     unawaited(_media.stop());
     unawaited(_audio.releaseLoudness());
-    if (_mediaKeepAliveOn) {
+    if (!keepMediaKeepAlive && _mediaKeepAliveOn) {
       _mediaKeepAliveOn = false;
       mediaKeepAlive.value = false;
     }
@@ -392,6 +403,17 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     _restartChromeTimer();
   }
 
+  /// F14 相簿入口：与图片查看器「添加到相簿…」共用 showMoveToAlbumSheet
+  /// （albumIds 为通用多对多关联，不区分图片/视频）。打开弹层期间暂停
+  /// 控制条自动隐藏，关闭后恢复，避免弹层还在时控制条已淡出。
+  Future<void> _showMoveToAlbum() async {
+    _chromeTimer?.cancel();
+    _chromeTimer = null;
+    await showMoveToAlbumSheet(context, ref, <Entry>[_entry]);
+    if (!mounted) return;
+    _restartChromeTimer();
+  }
+
   /// 通知栏/耳机/蓝牙/锁屏媒体控制动作 → 播放器执行。
   void _onMediaAction(MediaAction a) =>
       _applySystemPlaybackAction(a.action, positionMs: a.positionMs);
@@ -507,7 +529,14 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
         ),
       );
     }
-    final bool keep = _inPip || (playing && st.backgroundPlay);
+    // 切集期间（_openPending）保留之前已生效的保活：此时新控制器尚未播放，
+    // playing=false 只是过渡态，不能据此打断后台播放/PiP 的保活；若之前本就
+    // 没有保活则维持 false（不在加载期间乐观置 true，加载失败也不会卡在 true）。
+    // 例外：退出 PiP 或关闭后台播放后不再满足保活条件，立即按真实设置清掉。
+    final bool keep =
+        _inPip ||
+        (playing && st.backgroundPlay) ||
+        (_openPending && _mediaKeepAliveOn && st.backgroundPlay);
     if (keep != _mediaKeepAliveOn) {
       _mediaKeepAliveOn = keep;
       mediaKeepAlive.value = keep;
@@ -733,9 +762,13 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   Future<void> _open(int i) async {
     final Stopwatch openSw = Stopwatch()..start();
     _savePlaybackPosition(force: true);
-    _release();
+    _openPending = true;
+    _release(keepMediaKeepAlive: true);
     final int token = _openToken;
-    if (!mounted) return;
+    if (!mounted) {
+      _openPending = false;
+      return;
+    }
     setState(() {
       _index = i;
       _error = null;
@@ -758,7 +791,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     final int? handle = lib.currentHandle;
     final String? dir = lib.vaultDir;
     if (handle == null || dir == null) {
+      // 新状态已确定（无可播控制器）：按真实状态收尾切集期间保留的保活。
+      _openPending = false;
       setState(() => _error = '保险箱未解锁');
+      _syncPipState();
       return;
     }
     VideoPlayerController? pending;
@@ -826,6 +862,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       );
       if (!_isOpenCurrent(token, c)) return;
       _applyLoudness(st.loudnessBoostDb);
+      _openPending = false;
       _syncMedia(force: true);
       _syncPipState();
       _restartChromeTimer();
@@ -838,6 +875,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
           token == _openToken &&
           (pending == null || identical(_c, pending));
       if (current) {
+        _openPending = false;
         _release();
         if (mounted) setState(() => _error = '无法播放：$err');
         // 播放器初始化失败时 _c 已为空：立即禁用小窗/媒体按钮，避免残留可点但无反应的按钮。
@@ -1098,11 +1136,20 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   @override
   Widget build(BuildContext context) {
     final AppSettings st = ref.watch(settingsProvider);
+    // 相簿归属：加入/移出相簿后库状态变化触发重建，顶部状态行随之刷新。
+    final LibraryState lib = ref.watch(libraryProvider);
     final VideoPlayerController? c = _c;
     final VideoPlayerValue? v = c?.value;
     final bool inited = v?.isInitialized ?? false;
     final int stepMs = st.seekStepSeconds * 1000;
     final bool looped = st.loopEntryIds.contains(_entry.id);
+    // 相簿状态文案（与图片查看器信息面板「未加入相簿/相簿名」语义一致）。
+    final List<Album> albumsOfEntry = lib.albums
+        .where((Album a) => _entry.albumIds.contains(a.id))
+        .toList(growable: false);
+    final String albumStatus = albumsOfEntry.isEmpty
+        ? '未加入相簿'
+        : '相簿：${albumsOfEntry.map((Album a) => a.name).join('、')}';
     // F11：播放中切换响度增强/设置项时即时生效（不改当前播放进度）。
     ref.listen<AppSettings>(settingsProvider, (
       AppSettings? prev,
@@ -1303,15 +1350,44 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                               ),
                             ),
                             Expanded(
-                              child: Text(
-                                '${_index + 1}/${widget.entries.length} · ${_entry.fileName}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    '${_index + 1}/${widget.entries.length} · ${_entry.fileName}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  // 相簿归属状态：未加入 / 已加入的相簿名（点右侧相簿按钮移入）。
+                                  Text(
+                                    albumStatus,
+                                    key: const ValueKey('video.albumStatus'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white54,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            // F14 相簿入口：与图片查看器「添加到相簿…」共用同一弹层；
+                            // 不依赖播放就绪（相簿归类与播放状态无关）。
+                            IconButton(
+                              key: const ValueKey('video.moveToAlbum'),
+                              tooltip: '移入相簿',
+                              onPressed: _showMoveToAlbum,
+                              icon: const Icon(
+                                Icons.photo_album_outlined,
+                                color: Colors.white,
                               ),
                             ),
                             // F4：显示模式 适应⇄铺满（videoFillScreen 持久化；铺满 = cover 底倍率）

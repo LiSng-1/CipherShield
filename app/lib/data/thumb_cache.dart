@@ -75,6 +75,13 @@ class ThumbCache {
     }
   }
 
+  /// 精确移除单个条目的正/负缓存（永久删除后避免旧缩略图仍驻留内存）。
+  void remove(String key) {
+    final Uint8List? old = _map.remove(key);
+    if (old != null) _bytes -= old.length;
+    _misses.remove(key);
+  }
+
   void clear() {
     _map.clear();
     _misses.clear();

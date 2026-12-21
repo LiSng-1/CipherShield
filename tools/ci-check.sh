@@ -56,6 +56,9 @@ done
 if [ -z "$PY" ]; then echo "ERROR: 需要带 pycryptodome 的 Python（pip install pycryptodome）" >&2; exit 1; fi
 echo "python: $PY"
 
+echo "==> version.g.dart 一致性（pubspec 唯一来源）"
+"$PY" tools/gen-version.py --check
+
 echo "==> flutter analyze"
 (cd app && "$FLUTTER" analyze --no-pub)
 
