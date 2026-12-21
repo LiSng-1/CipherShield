@@ -1,0 +1,118 @@
+# CipherShield（密盾）手动发布骨架（workflow_dispatch）—— 仅维护者使用。
+# 执行封闭发布循环：tools/build-apk.sh --release（内部：构建 → generate --from-apk → 再构建
+# → verify → BuildConfig 核对 → check-release-apk.sh 门禁）→ 显式再跑一次 check-release-apk.sh 复核。
+#
+# 所需 GitHub Secrets（Settings → Secrets and variables → Actions；本文件绝不出现真实密钥/本机路径）:
+#   KEYSTORE_B64           发布 keystore 文件的 base64（本地生成: base64 -w0 release.keystore）
+#   KEYSTORE_PASSWORD      keystore 口令（明文）
+#   KEY_ALIAS              密钥别名（明文，如 ciphershield）
+#   KEY_PASSWORD           密钥口令（明文）
+#   CBX_INTEGRITY_KEY_B64  完整性清单 RSA 私钥 PEM 的 base64（维护者私钥；对应公钥已钉扎到
+#                          app/android/app/src/main/assets/integrity.pub 与运行时信任根）
+# 缺任一 secret 时首个步骤即 fail-fast 并输出配置指引，不做任何构建。
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: '发布备注（仅用于本次运行摘要，不写入产物）'
+        required: false
+        default: ''
+
+# 只读内容；如需自动创建 GitHub Release 请自行升级为 contents: write 并追加步骤
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build & verify release APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: 校验发布 secrets（缺任一即 fail-fast）
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          CBX_INTEGRITY_KEY_B64: ${{ secrets.CBX_INTEGRITY_KEY_B64 }}
+        run: |
+          missing=""
+          for v in KEYSTORE_B64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD CBX_INTEGRITY_KEY_B64; do
+            if [ -z "${!v:-}" ]; then missing="$missing $v"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::缺少 GitHub Secrets:$missing"
+            echo "配置指引：仓库 Settings → Secrets and variables → Actions → New repository secret"
+            echo "  KEYSTORE_B64           发布 keystore 文件的 base64（本地: base64 -w0 release.keystore）"
+            echo "  KEYSTORE_PASSWORD      keystore 口令（明文 secret）"
+            echo "  KEY_ALIAS              密钥别名（明文 secret，如 ciphershield）"
+            echo "  KEY_PASSWORD           密钥口令（明文 secret）"
+            echo "  CBX_INTEGRITY_KEY_B64  完整性清单 RSA 私钥 PEM 的 base64（维护者密钥）"
+            echo "密钥材料绝不入库；本地生成方式见 app/android/key.properties.example 与 tools/gen-integrity.py 头注释。"
+            exit 1
+          fi
+          echo "secrets 齐全（内容不打印、不落日志）"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: 'stable'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Install pycryptodome
+        run: python -m pip install pycryptodome
+
+      # jniLibs 三 ABI libcbx_core.so 已随仓库提供；如需从源码重编：
+      #   rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      #   bash tools/build-rust-android.sh
+      - name: 解码签名材料到临时目录（不入库、不打印）
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          CBX_INTEGRITY_KEY_B64: ${{ secrets.CBX_INTEGRITY_KEY_B64 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ciphershield"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ciphershield/release.keystore"
+          printf '%s' "$CBX_INTEGRITY_KEY_B64" | base64 -d > "$RUNNER_TEMP/ciphershield/integrity-private.pem"
+          chmod 600 "$RUNNER_TEMP/ciphershield/release.keystore" "$RUNNER_TEMP/ciphershield/integrity-private.pem"
+
+      - name: 生成 app/android/key.properties（由 secrets 注入，绝不入库）
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          cat > app/android/key.properties <<EOF
+          storeFile=$RUNNER_TEMP/ciphershield/release.keystore
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+
+      - name: 发布构建（封闭循环：build → generate --from-apk → build → verify → gate）
+        env:
+          CBX_INTEGRITY_KEY: ${{ runner.temp }}/ciphershield/integrity-private.pem
+        run: bash tools/build-apk.sh --release
+
+      - name: 发布门禁复核（check-release-apk.sh）
+        env:
+          CBX_INTEGRITY_KEY: ${{ runner.temp }}/ciphershield/integrity-private.pem
+        run: bash tools/check-release-apk.sh app/build/app/outputs/flutter-apk/app-release.apk
+
+      - name: 上传 APK 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ciphershield-release-apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk
+
+      - name: 清理临时密钥材料
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/ciphershield" app/android/key.properties

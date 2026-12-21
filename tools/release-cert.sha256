@@ -1,0 +1,4 @@
+# CipherShield release signing certificate pin.
+# SHA-256 of the DER-encoded signing certificate; equals apksigner --print-certs
+# "Signer #N certificate SHA-256 digest". Update only together with a reviewed key rotation.
+2bf342f0028296544a091a57dace03bd784fce059d879da99efbe97a9700e514

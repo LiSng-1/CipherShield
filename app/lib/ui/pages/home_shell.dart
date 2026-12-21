@@ -1,0 +1,2447 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app.dart';
+import '../../bridge/cbx_core.dart';
+import '../../bridge/saf_bridge.dart';
+import '../../data/app_settings.dart';
+import '../../data/import_service.dart';
+import '../../data/import_progress.dart';
+import '../../data/library_controller.dart';
+import '../../data/models.dart';
+import '../../data/vault_controller.dart';
+import '../overlays/image_viewer.dart';
+import '../widgets/album_sheets.dart';
+import '../widgets/async_thumb.dart';
+import '../widgets/backdrop.dart';
+import '../widgets/ds_snack_bar.dart';
+import '../widgets/import_progress_overlay.dart';
+import '../widgets/memory_card.dart';
+import '../widgets/security_score_card.dart';
+import '../widgets/pinch_column_detector.dart';
+import '../widgets/preview_veil.dart';
+import '../widgets/sel_batch_bar.dart';
+import '../widgets/partial_export_sheet.dart';
+import '../widgets/sel_selection.dart';
+import '../widgets/timeline_grouping.dart';
+import 'album_overview_page.dart';
+import 'file_viewer_page.dart';
+import 'import_flow.dart';
+import 'permission_center_page.dart';
+import 'settings_pages.dart';
+import 'video_player_page.dart';
+import '../../security/app_lock.dart';
+import '../../data/settings_provider.dart';
+
+import '../ds/ds_bottom_bar.dart';
+import '../ds/ds_button.dart';
+import '../ds/ds_card.dart';
+import '../ds/ds_list_tile.dart';
+import '../ds/ds_misc.dart';
+import '../haptics.dart';
+import '../file_type_icons.dart';
+import '../theme/app_transition.dart';
+import '../theme/ds_tokens.dart';
+import '../theme/prism.dart';
+
+/// 主壳：底部四 Tab（图片/视频/文件/设置），IndexedStack 保活。
+class HomeShell extends ConsumerStatefulWidget {
+  const HomeShell({super.key});
+
+  @override
+  ConsumerState<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends ConsumerState<HomeShell>
+    with SingleTickerProviderStateMixin {
+  int _index = 0;
+
+  /// 切换开始时正在显示的 Tab。前 32% 仍显示它，随后切换到目标 Tab（此时遮罩为
+  /// 纯背景色，新页的首次栅格化被遮住），后 68% 让新页从背景中淡入。
+  int _fromIndex = 0;
+  static const double _swapAt = 0.32;
+
+  late final AnimationController _tabAnim = AnimationController(
+    vsync: this,
+    // 真机 A/B：260ms 背景淡化（前 83ms 淡出 → 换页 → 后 177ms 淡入）。
+    // 减少动效时在 _selectTab 内缩短为 100ms，仍保留淡入淡出的可感知性。
+    duration: DsMotion.tab,
+    value: 1,
+  )..addStatusListener(_onTabAnimStatus);
+
+  // Tab 子树只构造一次：外层 setState/动画期间复用同一批 Widget，Flutter 不会
+  // 触发非活动 Tab 的 element 更新/重建。
+  late final List<Widget> _tabs = <Widget>[
+    const _MediaTab(kind: _MediaKind.image),
+    const _MediaTab(kind: _MediaKind.video),
+    const _FilesTab(),
+    const _SettingsTab(),
+  ];
+
+  void _onTabAnimStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed &&
+        mounted &&
+        _fromIndex != _index) {
+      setState(() => _fromIndex = _index);
+    }
+  }
+
+  @override
+  void dispose() {
+    _tabAnim.dispose();
+    super.dispose();
+  }
+
+  void _selectTab(int next) {
+    if (next == _index) return;
+    final AppSettings s = ref.read(settingsProvider);
+    final bool reduced = s.reduceMotion;
+    unawaited(appHaptic(ref));
+    // 快速连点时从当前真正可见的页面出发，避免闪回旧页。
+    final int currentlyShown =
+        (_fromIndex != _index && _tabAnim.value < _swapAt)
+        ? _fromIndex
+        : _index;
+    _tabAnim.stop();
+    _tabAnim.duration = reduced ? DsMotion.reduced : DsMotion.tab;
+    setState(() {
+      _fromIndex = currentlyShown;
+      _index = next;
+    });
+    _tabAnim.forward(from: 0);
+  }
+
+  /// 只保留当前可见 Tab（其余 Offstage，保持状态但不绘制/不命中），
+  /// 加 TickerMode 停掉不可见页动画；每页 RepaintBoundary 缓存内容。
+  ///
+  /// 切换动效（[mode]）：旧页与新页叠加过渡（淡入淡出/滑动/缩放淡入），
+  /// 去掉旧版「纯背景遮罩」中间态，消除整屏颜色跳变带来的闪烁。
+  Widget _buildTabLayer(int i, Widget child, AppTransitionMode mode) {
+    return AnimatedBuilder(
+      key: ValueKey<String>('tab.layer.$i'),
+      animation: _tabAnim,
+      child: child,
+      builder: (BuildContext context, Widget? tab) {
+        final bool animating = _fromIndex != _index;
+        final bool active = i == _index;
+        // 可见性：切换中旧页与新页同在（叠加过渡），其余 Offstage；否则仅 active。
+        final bool visible = animating ? (i == _fromIndex || active) : active;
+        // 交互：仅非切换的 active 页接受输入；切换中两页均不接受。
+        final bool interactive = !animating && active;
+        final double e = animating
+            ? DsEasing.emphasized.transform(_tabAnim.value.clamp(0.0, 1.0))
+            : 1.0;
+        // 淡化：切换中旧页淡出、新页淡入；否则 active 全显、其余全隐。
+        final double opacity = animating
+            ? (i == _fromIndex ? 1 - e : e).clamp(0.0, 1.0)
+            : (active ? 1.0 : 0.0);
+        // 变换（按 mode）：切换中旧/新页施加位移或缩放，否则恒等。
+        // 结构恒定（同一层变换始终存在），避免切换时子树重建丢失 tab 状态。
+        final Widget base = tab!;
+        Widget content = base;
+        switch (mode) {
+          case AppTransitionMode.fade:
+            break;
+          case AppTransitionMode.slide:
+            final double width = MediaQuery.of(context).size.width;
+            final double dx = animating
+                ? (i == _fromIndex
+                      ? -width * 0.28 * e
+                      : width * 0.28 * (1 - e))
+                : 0.0;
+            content = Transform.translate(offset: Offset(dx, 0), child: base);
+            break;
+          case AppTransitionMode.zoom:
+            final double scale = animating
+                ? (i == _fromIndex ? 1 + 0.05 * e : 0.95 + 0.05 * e)
+                : 1.0;
+            content = Transform.scale(scale: scale, child: base);
+            break;
+        }
+        // 结构恒定：Offstage → TickerMode → IgnorePointer → RepaintBoundary →
+        // Opacity → [mode 变换] → 内容。仅参数随动画变化，element/State 复用，
+        // 切换中 tab 内部状态（搜索框文本等）不被卸载重建。
+        return Offstage(
+          offstage: !visible,
+          child: TickerMode(
+            enabled: interactive,
+            child: IgnorePointer(
+              ignoring: !interactive,
+              // 每个 Tab 单独成层：滚动/图片解码只影响本页，切页无需重绘内容。
+              child: RepaintBoundary(
+                child: Opacity(opacity: opacity, child: content),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  static const List<DsBarItem> _items = [
+    DsBarItem(glyph: CbxGlyphs.photo, label: '图片'),
+    DsBarItem(glyph: CbxGlyphs.video, label: '视频'),
+    DsBarItem(glyph: CbxGlyphs.folder, label: '文件'),
+    DsBarItem(glyph: CbxGlyphs.gear, label: '设置'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final AppSettings st = ref.watch(settingsProvider);
+    final AppTransitionMode mode = appTransitionModeFrom(st.appTransition);
+    final ImportProgress? progress = ref.watch(importProgressProvider);
+    return PopScope(
+      // 导入写入索引期间禁止返回退出；模态进度层同时拦住底部 Tab 与重复导入。
+      canPop: progress == null,
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          Scaffold(
+            // 背景由 body 最底层的 AppBackdrop 绘制；Scaffold 透明，底部 dock 的玻璃
+            // 才会透出应用背景。extendBody 保持不变，列表仍可滚到 dock 下方。
+            backgroundColor: Colors.transparent,
+            extendBody: true,
+            body: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                const AppBackdrop(),
+                SafeArea(
+                  bottom: false,
+                  child: ClipRect(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: <Widget>[
+                        for (int i = 0; i < _tabs.length; i++)
+                          _buildTabLayer(i, _tabs[i], mode),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            bottomNavigationBar: DsBottomBar(
+              items: _items,
+              index: _index,
+              onChanged: _selectTab,
+              fullGlass: st.glassStyle == 'full',
+            ),
+          ),
+          if (progress != null)
+            Positioned.fill(child: ImportProgressOverlay(progress: progress)),
+        ],
+      ),
+    );
+  }
+}
+
+enum _MediaKind { image, video }
+
+/// Tab 顶部命令条的统一点按胶囊：图标+短标签、固定 34dp 触控高度、12dp 圆角。
+/// 普通态用主色柔和底，激活态（如多选中“完成”）用主色实底白字；禁用态降低对比度。
+class _HeaderActionButton extends StatelessWidget {
+  const _HeaderActionButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.highlighted = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool enabled = onPressed != null;
+    final Color fg = highlighted
+        ? Colors.white
+        : enabled
+        ? DsColors.primary
+        : DsColors.textTertiary;
+    final Color bg = highlighted
+        ? DsColors.primary
+        : enabled
+        ? DsColors.primarySoft.withValues(alpha: DsColors.isDark ? 0.72 : 0.88)
+        : DsColors.outline.withValues(alpha: 0.34);
+    return Tooltip(
+      message: label,
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          child: SizedBox(
+            height: 34,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(icon, size: 16, color: fg),
+                  const SizedBox(width: 4),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.1,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+void _showSoon(BuildContext context, String what) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text('$what（后续里程碑接入）')));
+}
+
+class _MediaTab extends ConsumerStatefulWidget {
+  const _MediaTab({required this.kind});
+  final _MediaKind kind;
+
+  @override
+  ConsumerState<_MediaTab> createState() => _MediaTabState();
+}
+
+class _MediaTabState extends ConsumerState<_MediaTab> {
+  int _chip = 0;
+  final TextEditingController _search = TextEditingController();
+  bool _importing = false;
+
+  // C7 多选批量 / C6 捏合调列数 / 边缘自动滚动的本地状态（设置仍以 settingsProvider 为准）。
+  final ScrollController _scroll = ScrollController();
+  final GlobalKey _viewportKey = GlobalKey(debugLabel: 'media-viewport');
+  final Map<String, GlobalKey> _tileKeys = <String, GlobalKey>{};
+  final Set<String> _visibleIds = <String>{};
+
+  /// 当前列表 id → Entry：长按松手时凭锚点 id 找回条目（打开操作面板）。
+  final Map<String, Entry> _visibleEntriesById = <String, Entry>{};
+  final Set<String> _selected = <String>{};
+  bool _selecting = false;
+  bool _batchBusy = false;
+  int _gridPointerCount = 0;
+  bool _suppressMultiTouchTap = false;
+  bool _brushing = false;
+  bool _brushValue = true;
+  Offset? _brushStart;
+  Offset? _brushLast;
+
+  // M1：长按后先只记锚点（待定态）；移动超过 [_brushDragSlop] 才进入刷选，
+  // 未移动松手则打开既有操作面板（保留旧入口）。
+  Offset? _pressAnchor;
+  String? _pressAnchorId;
+
+  // 刷选跨行触觉的节流状态（行桶 = (指针 Y + 滚动量) / 行高，一行最多一次）。
+  double _brushRowHeight = 0;
+  int _brushRowBucket = 0;
+  Timer? _autoScrollTimer;
+
+  // 滚动驱动顶部标题/搜索/分类的「段落式」收起：0 全显 → 1 隐藏搜索 → 2 再隐藏分类 → 3 全部隐藏。
+  int _headerLevel = 0;
+  double _lastScrollPx = 0;
+  double _scrollAccum = 0;
+  int _scrollDir = 0;
+
+  static const Duration _autoScrollInterval = Duration(milliseconds: 16);
+
+  /// 长按后进入刷选的移动阈值：≈ 系统 kTouchSlop（18 逻辑像素），
+  /// 区分「手抖/未移动」与「真正拖动」。
+  static const double _brushDragSlop = 18;
+
+  /// 边缘自动滚动最大速度（px/帧）：方案允许 12→18–24，防长列表滚动太慢。
+  static const double _autoScrollMaxStep = 22;
+
+  static const List<String> _imageChips = [
+    '全部',
+    '最近添加',
+    '收藏',
+    '大文件',
+    '收件箱',
+    '上个月',
+    '未收藏',
+    '未整理',
+  ];
+  static const List<String> _videoChips = [
+    '全部',
+    '最近添加',
+    '收藏',
+    '大文件',
+    '截图',
+    '收件箱',
+    '上个月',
+    '未收藏',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScrollForHeader);
+  }
+
+  @override
+  void dispose() {
+    _autoScrollTimer?.cancel();
+    _scroll.removeListener(_onScrollForHeader);
+    _scroll.dispose();
+    _search.dispose();
+    super.dispose();
+  }
+
+  /// 滚动方向/距离驱动顶部三段收起与展开（带回差与惯性累积，避免抖动）。
+  void _onScrollForHeader() {
+    if (!_scroll.hasClients) return;
+    final double p = _scroll.position.pixels;
+    final double delta = p - _lastScrollPx;
+    _lastScrollPx = p;
+    if (p <= 4) {
+      _scrollAccum = 0;
+      _scrollDir = 0;
+      if (_headerLevel != 0) setState(() => _headerLevel = 0);
+      return;
+    }
+    if (delta.abs() < 0.5) return;
+    final int dir = delta > 0 ? 1 : -1;
+    if (dir != _scrollDir) {
+      _scrollDir = dir;
+      _scrollAccum = 0;
+    }
+    _scrollAccum += delta;
+    int next = _headerLevel;
+    if (dir > 0) {
+      if (next == 0 && _scrollAccum >= 24) next = 1;
+      if (next == 1 && _scrollAccum >= 56) next = 2;
+      if (next == 2 && _scrollAccum >= 88) next = 3;
+    } else {
+      if (next == 3 && _scrollAccum <= -28) next = 2;
+      if (next == 2 && _scrollAccum <= -28) next = 1;
+      if (next == 1 && _scrollAccum <= -28) next = 0;
+    }
+    if (next == _headerLevel) return;
+    setState(() {
+      _headerLevel = next;
+      _scrollAccum = 0;
+    });
+    // header 收缩会改变滚动范围/位置；帧末重新对齐，避免把布局回弹误判成反向上滑。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      _lastScrollPx = _scroll.position.pixels;
+      _scrollAccum = 0;
+    });
+  }
+
+  List<Entry> _apply(List<Entry> src, AppSettings st, String chip) {
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final DateTime nowDt = DateTime.now();
+    final DateTime prevMonth = DateTime(nowDt.year, nowDt.month - 1);
+    final String q = _search.text.trim().toLowerCase();
+    final List<Entry> list = src.where((e) {
+      if (q.isNotEmpty &&
+          !e.fileName.toLowerCase().contains(q) &&
+          !e.note.toLowerCase().contains(q)) {
+        return false;
+      }
+      switch (chip) {
+        case '最近添加':
+          return now - e.importedAt <= 7 * 86400000;
+        case '收藏':
+          return e.favorite;
+        case '大文件':
+          return e.plainSize >= st.ruleLargeMb * 1024 * 1024;
+        case '收件箱':
+          return e.inbox;
+        case '上个月':
+          final DateTime t = DateTime.fromMillisecondsSinceEpoch(e.takenAt);
+          return t.year == prevMonth.year && t.month == prevMonth.month;
+        case '未收藏':
+          return !e.favorite;
+        case '未整理':
+          return !e.inbox && e.albumIds.isEmpty;
+        default:
+          return true;
+      }
+    }).toList();
+    // C5 排序面板：字段（日期/名称/大小/类型）× 方向（升/降）；查看器顺序与网格同源
+    int compare(Entry a, Entry b) {
+      switch (st.sortField) {
+        case 'name':
+          return a.fileName.toLowerCase().compareTo(b.fileName.toLowerCase());
+        case 'size':
+          return a.plainSize.compareTo(b.plainSize);
+        case 'type':
+          return _extOf(a.fileName).compareTo(_extOf(b.fileName));
+        default: // date
+          return a.takenAt.compareTo(b.takenAt);
+      }
+    }
+
+    list.sort((a, b) => st.sortDir == 'asc' ? compare(a, b) : -compare(a, b));
+    return list;
+  }
+
+  static String _extOf(String name) {
+    final int dot = name.lastIndexOf('.');
+    return dot >= 0 ? name.substring(dot + 1).toLowerCase() : '';
+  }
+
+  // ------------------------- C7 多选批量 -------------------------
+
+  GlobalKey _tileKey(String id) =>
+      _tileKeys.putIfAbsent(id, () => GlobalKey(debugLabel: 'media-tile-$id'));
+
+  void _resetBrush() {
+    _autoScrollTimer?.cancel();
+    _autoScrollTimer = null;
+    _brushing = false;
+    _brushStart = null;
+    _brushLast = null;
+    _brushRowHeight = 0;
+    _brushRowBucket = 0;
+  }
+
+  /// 清理当前列表里已不存在的选中项；列表变空则退出多选。
+  /// 由 build 在按最新列表重建时调用，此处只改字段，不调用 setState。
+  void _pruneSelection(Set<String> visibleIds) {
+    if (_selected.isNotEmpty) {
+      final Set<String> next = pruneSelectionIds(_selected, visibleIds);
+      if (next.length != _selected.length) {
+        _selected
+          ..clear()
+          ..addAll(next);
+      }
+    }
+    if (_selecting && visibleIds.isEmpty) {
+      _selecting = false;
+      _resetBrush();
+    }
+  }
+
+  void _enterSelection({String? selectId}) {
+    appHaptic(ref);
+    setState(() {
+      _resetBrush();
+      _selecting = true;
+      _selected.clear();
+      if (selectId != null) _selected.add(selectId);
+    });
+  }
+
+  void _exitSelection() {
+    _resetBrush();
+    setState(() {
+      _selecting = false;
+      _selected.clear();
+    });
+  }
+
+  void _toggleSelectAll(List<Entry> list) {
+    if (_batchBusy || list.isEmpty) return;
+    appHaptic(ref);
+    final bool all = list.every((e) => _selected.contains(e.id));
+    setState(() {
+      _selected.clear();
+      if (!all) _selected.addAll(list.map((e) => e.id));
+    });
+  }
+
+  void _onTileTap(Entry e, int index, List<Entry> list) {
+    // 双指捏合期间/结束时，留在原地的单指可能被 InkWell 识别成点按；这一次多指手势的
+    // 残留点按直接忽略，直到下一次全新的单指按下才恢复。
+    if (_suppressMultiTouchTap) return;
+    if (_selecting) {
+      // 多选模式：点按只切换选中，不进入查看器。
+      appHaptic(ref);
+      setState(() {
+        final Set<String> next = toggleSelectionId(_selected, e.id);
+        _selected
+          ..clear()
+          ..addAll(next);
+      });
+      return;
+    }
+    if (e.kind == EntryKind.image) {
+      openImageViewer(context, list, index);
+    } else {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => VideoPlayerPage(entries: list, initialIndex: index),
+        ),
+      );
+    }
+  }
+
+  void _snack(String message, {SnackBarAction? action}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(buildDsSnackBar(message: message, action: action));
+  }
+
+  Future<void> _runBatch(Future<void> Function() body) async {
+    if (_batchBusy) return;
+    setState(() => _batchBusy = true);
+    try {
+      await body();
+    } catch (e) {
+      _snack('操作失败：$e');
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
+  Future<void> _batchFavorite(bool favorite) async {
+    if (_batchBusy || _selected.isEmpty) return;
+    final List<String> ids = _selected.toList();
+    final LibraryController lib = ref.read(libraryProvider.notifier);
+    await _runBatch(() async {
+      await lib.setFavorite(ids, favorite);
+      _snack(favorite ? '已收藏 ${ids.length} 项' : '已取消收藏 ${ids.length} 项');
+    });
+  }
+
+  Future<void> _batchRecycle() async {
+    if (_batchBusy || _selected.isEmpty) return;
+    final List<String> ids = _selected.toList();
+    final LibraryController lib = ref.read(libraryProvider.notifier);
+    await _runBatch(() async {
+      await lib.moveToRecycle(ids);
+      if (mounted) _exitSelection();
+      _snack(
+        '已移入回收站 ${ids.length} 项',
+        action: SnackBarAction(label: '撤销', onPressed: () => lib.restore(ids)),
+      );
+    });
+  }
+
+  Future<void> _batchAddToAlbum(List<Entry> list) async {
+    if (_batchBusy) return;
+    final List<Entry> entries = list
+        .where((e) => _selected.contains(e.id))
+        .toList();
+    if (entries.isEmpty) return;
+    await showMoveToAlbumSheet(context, ref, entries);
+    if (mounted) setState(() {});
+  }
+
+  /// 部分自选加密导出：选中条目 → 独立密码的迷你 CBBX 加密包。
+  Future<void> _batchExportEncrypted(List<Entry> list) async {
+    final List<Entry> selected = list
+        .where((Entry e) => _selected.contains(e.id))
+        .toList();
+    if (selected.isEmpty || _batchBusy) return;
+    await showPartialExportSheet(context, ref, selected);
+  }
+
+  // ------------------------- C7 长按拖动刷选 + 边缘自动滚动 -------------------------
+
+  Rect? _tileRect(String id) {
+    final RenderObject? ro = _tileKeys[id]?.currentContext?.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize) return null;
+    return ro.localToGlobal(Offset.zero) & ro.size;
+  }
+
+  String? _entryAt(Offset globalPosition) {
+    for (final String id in _visibleIds) {
+      final Rect? r = _tileRect(id);
+      if (r != null && r.contains(globalPosition)) return id;
+    }
+    return null;
+  }
+
+  /// 以按下点为锚点、指针当前位置为另一角形成矩形；与矩形相交的已挂载条目
+  /// 统一设为 [_brushValue]（进入时按锚点原状态取反，即未选→选，已选→取消）。
+  void _applyBrushAt(Offset point) {
+    final Offset? anchor = _brushStart;
+    if (!_brushing || anchor == null) return;
+    final Rect marquee = Rect.fromPoints(anchor, point);
+    final List<String> hits = <String>[];
+    for (final String id in _visibleIds) {
+      final Rect? r = _tileRect(id);
+      if (r != null && r.overlaps(marquee)) hits.add(id);
+    }
+    final Set<String> next = applyBrushSelection(
+      _selected,
+      hits,
+      select: _brushValue,
+    );
+    if (sameSelection(next, _selected)) return;
+    setState(() {
+      _selected
+        ..clear()
+        ..addAll(next);
+    });
+  }
+
+  // ------------------------- M1 网格级长按/移动识别（统一手势入口） -------------------------
+  // 旧实现：InkWell.onLongPress（普通态 → 操作面板）+ 仅 _selecting 时挂载的
+  // GestureDetector（选择态 → 刷选），两套手势各管一半、入口深。M1 统一为：
+  // 长按开始只记锚点 → 移动超过阈值才进入刷选（普通态顺带 _selecting=true，
+  // 选中锚点条目）→ 未移动松手才打开 _entryActions；选择态未移动松手沿用旧
+  // 语义（旧实现长按即翻转锚点条目）。一次手势内连续刷选，松手保持多选态。
+
+  void _onGridLongPressStart(LongPressStartDetails details) {
+    if (_batchBusy || _gridPointerCount >= 2) return;
+    final String? anchorId = _entryAt(details.globalPosition);
+    if (anchorId == null) return; // 长按在分组头/空隙：不刷选也不开面板
+    _brushRowHeight = _tileRect(anchorId)?.height ?? 0;
+    _pressAnchor = details.globalPosition;
+    _pressAnchorId = anchorId;
+  }
+
+  void _onGridLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
+    if (_brushing) {
+      _brushLast = details.globalPosition;
+      _applyBrushAt(details.globalPosition);
+      _rowHapticAt(details.globalPosition.dy);
+      return;
+    }
+    // 长按开始只记锚点；移动超过阈值才进入刷选（未移动松手 → 操作面板）。
+    if (_pressAnchor == null || _pressAnchorId == null) return;
+    if (details.offsetFromOrigin.distance <= _brushDragSlop) return;
+    _beginBrushAt(details.globalPosition);
+  }
+
+  void _onGridLongPressEnd(LongPressEndDetails details) {
+    if (_brushing) {
+      _pressAnchor = null;
+      _pressAnchorId = null;
+      // 松手保持多选态（_selecting 不变），只结束本次刷选。
+      _resetBrush();
+      setState(() {});
+      return;
+    }
+    final String? anchorId = _pressAnchorId;
+    final Entry? entry = anchorId == null
+        ? null
+        : _visibleEntriesById[anchorId];
+    _pressAnchor = null;
+    _pressAnchorId = null;
+    if (entry == null || _batchBusy) return;
+    if (!_selecting) {
+      // 长按未移动松手：保留旧入口（操作面板）。
+      unawaited(_entryActions(entry));
+    } else {
+      // 选择态长按未移动松手：沿用旧语义（翻转锚点条目）。
+      appHaptic(ref);
+      setState(() {
+        final Set<String> next = toggleSelectionId(_selected, entry.id);
+        _selected
+          ..clear()
+          ..addAll(next);
+      });
+    }
+  }
+
+  void _onGridLongPressCancel() {
+    _pressAnchor = null;
+    _pressAnchorId = null;
+    if (!_brushing) return;
+    _resetBrush();
+    setState(() {});
+  }
+
+  /// 移动超过阈值后进入刷选。普通态直接进入多选并选中锚点条目（刷选统一
+  /// 选中）；选择态按锚点原状态取反（已选 → 取消该区间，未选 → 选中该区间）。
+  void _beginBrushAt(Offset point) {
+    final String? anchorId = _pressAnchorId;
+    final Offset? anchor = _pressAnchor;
+    if (anchor == null || anchorId == null) return;
+    if (_batchBusy || _gridPointerCount >= 2) return;
+    setState(() {
+      if (!_selecting) {
+        _selecting = true;
+        _selected
+          ..clear()
+          ..add(anchorId);
+        _brushValue = true;
+      } else {
+        _brushValue = !_selected.contains(anchorId);
+      }
+      _brushing = true;
+      _brushStart = anchor;
+      _brushLast = point;
+    });
+    _brushRowBucket = _rowBucketAt(point.dy);
+    appHaptic(ref); // 进入刷选：一次触觉
+    _applyBrushAt(point);
+    _autoScrollTimer?.cancel();
+    _autoScrollTimer = Timer.periodic(
+      _autoScrollInterval,
+      (_) => _autoScrollTick(),
+    );
+  }
+
+  /// 「指针 Y + 当前滚动量」折算的行号：滚动跨行与指针跨行同样计数。
+  int _rowBucketAt(double pointerY) {
+    if (_brushRowHeight <= 0) return 0;
+    final double scrollPx = _scroll.hasClients ? _scroll.position.pixels : 0;
+    return ((pointerY + scrollPx) / _brushRowHeight).floor();
+  }
+
+  /// 跨行触觉（节流）：行桶变化才触发，一行最多一次。
+  void _rowHapticAt(double pointerY) {
+    if (_brushRowHeight <= 0) return;
+    final int bucket = _rowBucketAt(pointerY);
+    if (bucket == _brushRowBucket) return;
+    _brushRowBucket = bucket;
+    appHaptic(ref);
+  }
+
+  Rect? _viewportRect() {
+    final RenderObject? ro = _viewportKey.currentContext?.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize) return null;
+    return ro.localToGlobal(Offset.zero) & ro.size;
+  }
+
+  void _autoScrollTick() {
+    final Offset? last = _brushLast;
+    if (!_brushing || last == null || !_scroll.hasClients) return;
+    final Rect? viewport = _viewportRect();
+    if (viewport == null) return;
+    final double step = browseAutoScrollStep(
+      pointerY: last.dy,
+      viewportTop: viewport.top,
+      viewportBottom: viewport.bottom,
+      maxStep: _autoScrollMaxStep,
+    );
+    if (step == 0) return;
+    final ScrollPosition pos = _scroll.position;
+    final double target = (pos.pixels + step).clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
+    if ((target - pos.pixels).abs() < 0.01) return;
+    _scroll.jumpTo(target);
+    // 滚动后的布局落位，再按当前指针位置重算命中，滚动带出的新条目也会被刷到。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_brushing) return;
+      final Offset? p = _brushLast;
+      if (p == null) return;
+      _applyBrushAt(p);
+      _rowHapticAt(p.dy); // 滚动跨行也算「每跨一行」
+    });
+  }
+
+  void _onGridPointerCountChanged(int count) {
+    final int previous = _gridPointerCount;
+    _gridPointerCount = count;
+    if (count >= 2) {
+      _suppressMultiTouchTap = true;
+    } else if (count == 1 && previous <= 1) {
+      // 全新的一次单指按下：恢复普通点按。
+      _suppressMultiTouchTap = false;
+    }
+    if (count >= 2) {
+      // 双指捏合开始时中止刷选与待定长按，避免边调列数边误选。
+      _pressAnchor = null;
+      _pressAnchorId = null;
+      if (_brushing) {
+        _resetBrush();
+        if (mounted) setState(() {});
+      }
+    }
+  }
+
+  void _onPinchColumns(int next) {
+    if (next == ref.read(settingsProvider).gridColumns) return;
+    ref
+        .read(settingsProvider.notifier)
+        .set((AppSettings s) => s.gridColumns = next);
+  }
+
+  Future<void> _showSortSheet() async {
+    await showDsSheet<void>(
+      context: context,
+      builder: (ctx) => Consumer(
+        builder: (ctx, ref, _) {
+          final AppSettings st = ref.watch(settingsProvider);
+          final SettingsNotifier notifier = ref.read(settingsProvider.notifier);
+          void apply(String field, String dir) {
+            notifier.set((s) {
+              s.sortField = field;
+              s.sortDir = dir;
+            });
+            Navigator.of(ctx).pop();
+          }
+
+          const List<List<String>> fields = <List<String>>[
+            <String>['date', '日期'],
+            <String>['name', '名称'],
+            <String>['size', '大小'],
+            <String>['type', '类型'],
+          ];
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(
+              DsSpace.lg,
+              DsSpace.md,
+              DsSpace.lg,
+              DsSpace.xl,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: DsSpace.sm),
+                  child: Text(
+                    '排序',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(height: DsSpace.md),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: DsSpace.sm),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '字段',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: DsColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: DsSpace.sm),
+                      Wrap(
+                        spacing: DsSpace.sm,
+                        runSpacing: DsSpace.sm,
+                        children: [
+                          for (final List<String> f in fields)
+                            DsFilterChip(
+                              label: f[1],
+                              selected: st.sortField == f[0],
+                              onTap: () => apply(f[0], st.sortDir),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: DsSpace.lg),
+                      Text(
+                        '方向',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: DsColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: DsSpace.sm),
+                      Wrap(
+                        spacing: DsSpace.sm,
+                        children: [
+                          DsFilterChip(
+                            label: '降序',
+                            selected: st.sortDir == 'desc',
+                            onTap: () => apply(st.sortField, 'desc'),
+                          ),
+                          DsFilterChip(
+                            label: '升序',
+                            selected: st.sortDir == 'asc',
+                            onTap: () => apply(st.sortField, 'asc'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: DsSpace.md),
+                      Text(
+                        '查看器翻页顺序与网格当前排序/筛选结果一致。',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: DsColors.textTertiary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  String _fmtBytes(int n) {
+    if (n < 1024) return '$n B';
+    if (n < 1024 * 1024) return '${(n / 1024).toStringAsFixed(1)} KB';
+    if (n < 1024 * 1024 * 1024) {
+      return '${(n / 1024 / 1024).toStringAsFixed(1)} MB';
+    }
+    return '${(n / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
+  }
+
+  Future<Directory> _importSourceDir() async {
+    if (Platform.isAndroid) {
+      final Directory? ext = await getExternalStorageDirectory();
+      if (ext != null) return Directory('${ext.path}/import');
+    }
+    return Directory('${Directory.systemTemp.path}/cipher_shield_import');
+  }
+
+  Future<void> _runImport() async {
+    final LibraryController lib = ref.read(libraryProvider.notifier);
+    final ImportProgressNotifier progress = ref.read(
+      importProgressProvider.notifier,
+    );
+    final int? handle = lib.currentHandle;
+    final String? vaultDir = lib.vaultDir;
+    if (handle == null || vaultDir == null) {
+      _showSoon(context, '保险箱未解锁');
+      return;
+    }
+    AppLockGuard.begin();
+    setState(() => _importing = true);
+    progress.update(
+      const ImportProgress(phase: ImportPhase.preparing, total: 0),
+    );
+    try {
+      final Directory src = await _importSourceDir();
+      if (!src.existsSync()) src.createSync(recursive: true);
+      final ImportService svc = ImportService.fromSettings(
+        core: CbxCore.instance(),
+        vaultDir: vaultDir,
+        handle: handle,
+        settings: ref.read(settingsProvider),
+      );
+      final ImportOutcome out = await svc.importDirectoryAsync(
+        src,
+        onProgress: progress.update,
+      );
+      // C11（Q4）：视频真帧缩略图（loopback 抽帧 → 加密缩略图），在写索引前回填 thumbRef。
+      final int videoCount = out.imported
+          .where((Entry e) => e.kind == EntryKind.video && e.thumbRef == null)
+          .length;
+      if (videoCount > 0) {
+        progress.update(
+          ImportProgress(phase: ImportPhase.thumbnails, total: videoCount),
+        );
+        await svc.attachVideoThumbnails(
+          out.imported,
+          onProgress: (int done, int total) {
+            progress.update(
+              ImportProgress(
+                phase: ImportPhase.thumbnails,
+                total: total,
+                completed: done,
+              ),
+            );
+          },
+        );
+      }
+      if (out.imported.isNotEmpty) {
+        progress.update(
+          ImportProgress(
+            phase: ImportPhase.indexing,
+            total: out.imported.length,
+            completed: out.imported.length,
+          ),
+        );
+        await lib.addImported(out.imported);
+      }
+      progress.clear();
+      if (!mounted) return;
+      await showImportResultSheet(context, '扫描导入目录 · ${src.path}', out);
+      // 导入成功后再选择是否删除原文件（不再静默自动删除）；删除时逐项显示进度。
+      if (out.imported.isNotEmpty &&
+          mounted &&
+          ref.read(settingsProvider).importMoveEnabled) {
+        final List<OriginalFile> originals = <OriginalFile>[
+          for (final Entry e in out.imported)
+            if (e.relPath != null)
+              OriginalFile(
+                name: e.relPath!,
+                delete: () async {
+                  final File f = File('${src.path}/${e.relPath}');
+                  if (!f.existsSync()) return false;
+                  await f.delete();
+                  return true;
+                },
+              ),
+        ];
+        await showOriginalDeleteSheet(context: context, files: originals);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('导入失败：$e')));
+      }
+    } finally {
+      progress.clear();
+      if (mounted) setState(() => _importing = false);
+      AppLockGuard.end();
+    }
+  }
+
+  /// Android SAF 文件夹选择导入（零存储权限，通过系统文档选择器）。
+  Future<void> _safImport() async {
+    if (!Platform.isAndroid) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('SAF 文件夹选择仅在 Android 设备可用')),
+        );
+      }
+      return;
+    }
+    final String? uri = await SafBridge.instance.pickDirectory();
+    if (uri == null || !mounted) return;
+    final List<SafEntry> entries = await SafBridge.instance.listTree(uri);
+    if (entries.isEmpty || !mounted) return;
+    await _importPicked('SAF 文件夹（${entries.length} 个文件）', entries);
+  }
+
+  /// 系统照片选择器多选导入（Photo Picker，零权限；高频入口）。
+  Future<void> _mediaImport() async {
+    if (!Platform.isAndroid) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('照片选择器仅在 Android 设备可用')));
+      }
+      return;
+    }
+    final List<SafEntry> entries = await SafBridge.instance.pickMedia();
+    if (entries.isEmpty || !mounted) return;
+    await _importPicked('照片/视频选择器（${entries.length} 个文件）', entries);
+  }
+
+  /// 系统文件选择器多选导入（OPEN_DOCUMENT，零权限；补齐 B1 单/多文件基线）。
+  Future<void> _filesImport() async {
+    if (!Platform.isAndroid) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('文件选择器仅在 Android 设备可用')));
+      }
+      return;
+    }
+    final List<SafEntry> entries = await SafBridge.instance.pickFiles();
+    if (entries.isEmpty || !mounted) return;
+    await _importPicked('文件选择器（${entries.length} 个文件）', entries);
+  }
+
+  /// 把 [SafEntry] 列表流式加密入库（SAF 目录树 / 照片选择器 / 文件多选共用管线，
+  /// 实现在 import_flow.dart）。manifest 校验、隔离、B8 导入移动语义均保持不变。
+  Future<void> _importPicked(String source, List<SafEntry> entries) async {
+    await importPickedEntries(
+      ref: ref,
+      context: context,
+      source: source,
+      entries: entries,
+      onImporting: (bool v) {
+        if (mounted) setState(() => _importing = v);
+      },
+      onResult: (ImportOutcome out) async {
+        if (!mounted) return;
+        await showImportResultSheet(context, source, out);
+      },
+      onError: (Object e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('导入失败：$e')));
+        }
+      },
+    );
+  }
+
+  Future<void> _importSheet() async {
+    final Directory src = await _importSourceDir();
+    if (!mounted) return;
+    await showDsSheet<void>(
+      context: context,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(DsSpace.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '导入',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: DsSpace.md),
+            Text(
+              '推荐直接从系统相册/文件多选导入，App 会边读边加密写入保险箱（全程零存储权限）。也可把明文文件放入下方导入目录（可用数据线 / 文件管理拷贝）后扫描导入；若目录内有 manifest.sha256 将逐文件校验，不符的进入隔离区。',
+              style: TextStyle(
+                fontSize: 13,
+                color: DsColors.textSecondary,
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: DsSpace.md),
+            DsCard(
+              color: DsColors.surfaceAlt,
+              padding: const EdgeInsets.all(DsSpace.md),
+              child: SelectableText(
+                src.path,
+                style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace'),
+              ),
+            ),
+            const SizedBox(height: DsSpace.lg),
+            DsButton(
+              label: '选择照片/视频（推荐）',
+              icon: Icons.photo_library_outlined,
+              loading: _importing,
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _mediaImport();
+              },
+            ),
+            const SizedBox(height: DsSpace.sm),
+            DsButton(
+              label: '选择文件（可多选）',
+              icon: Icons.file_open_outlined,
+              tone: DsButtonTone.tonal,
+              loading: _importing,
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _filesImport();
+              },
+            ),
+            const SizedBox(height: DsSpace.sm),
+            DsButton(
+              label: '选择系统文件夹（SAF）',
+              icon: Icons.folder_open_rounded,
+              tone: DsButtonTone.tonal,
+              onPressed: _importing
+                  ? null
+                  : () {
+                      Navigator.of(ctx).pop();
+                      _safImport();
+                    },
+            ),
+            const SizedBox(height: DsSpace.sm),
+            DsButton(
+              label: '扫描导入目录',
+              icon: Icons.drive_folder_upload_outlined,
+              tone: DsButtonTone.tonal,
+              loading: _importing,
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _runImport();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _entryActions(Entry e) async {
+    await showDsSheet<void>(
+      context: context,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(
+          DsSpace.lg,
+          DsSpace.md,
+          DsSpace.lg,
+          DsSpace.xl,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DsListTile(
+              icon: Icons.checklist_rounded,
+              title: '多选',
+              subtitle: '选中此条目并进入多选；长按拖动可连续刷选',
+              showChevron: false,
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _enterSelection(selectId: e.id);
+              },
+            ),
+            DsListTile(
+              icon: e.favorite
+                  ? Icons.favorite_rounded
+                  : Icons.favorite_border_rounded,
+              title: e.favorite ? '取消收藏' : '收藏',
+              showChevron: false,
+              onTap: () {
+                Navigator.of(ctx).pop();
+                ref.read(libraryProvider.notifier).toggleFavorite(e.id);
+              },
+            ),
+            DsListTile(
+              icon: Icons.mark_email_unread_outlined,
+              title: '清除收件箱标记',
+              showChevron: false,
+              onTap: () {
+                Navigator.of(ctx).pop();
+                ref.read(libraryProvider.notifier).setInbox(<String>[
+                  e.id,
+                ], false);
+              },
+            ),
+            DsListTile(
+              icon: Icons.photo_album_outlined,
+              title: '添加到相簿…',
+              showChevron: false,
+              onTap: () {
+                Navigator.of(ctx).pop();
+                showMoveToAlbumSheet(context, ref, <Entry>[e]);
+              },
+            ),
+            DsListTile(
+              icon: Icons.delete_outline_rounded,
+              title: '移入回收站',
+              iconColor: DsColors.danger,
+              iconBg: DsColors.dangerSoft,
+              showChevron: false,
+              onTap: () {
+                Navigator.of(ctx).pop();
+                ref.read(libraryProvider.notifier).moveToRecycle(<String>[
+                  e.id,
+                ]);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isImage = widget.kind == _MediaKind.image;
+    final LibraryState lib = ref.watch(libraryProvider);
+    final AppSettings st = ref.watch(settingsProvider);
+    final List<String> chips = isImage ? _imageChips : _videoChips;
+    final EntryKind kind = isImage ? EntryKind.image : EntryKind.video;
+    final List<Entry> base = lib.byKind(kind);
+    final List<Entry> list = _apply(
+      base,
+      st,
+      chips[_chip.clamp(0, chips.length - 1)],
+    );
+    final int totalBytes = list.fold(0, (s, e) => s + e.plainSize);
+
+    // C7：数据 / 筛选 / 搜索 / 排序变化后，先清掉已不在当前列表里的选中项。
+    final Set<String> visibleIds = <String>{for (final Entry e in list) e.id};
+    _pruneSelection(visibleIds);
+    _visibleIds
+      ..clear()
+      ..addAll(visibleIds);
+    _visibleEntriesById
+      ..clear()
+      ..addEntries(list.map((Entry e) => MapEntry<String, Entry>(e.id, e)));
+    final List<Entry> selectedEntries = list
+        .where((e) => _selected.contains(e.id))
+        .toList();
+    final SelectionCapabilities caps = selectionCapabilitiesFor(
+      selectedEntries,
+      busy: _batchBusy,
+    );
+    final bool allSelected =
+        list.isNotEmpty && selectedEntries.length == list.length;
+    final Duration headerMotion = st.reduceMotion
+        ? Duration.zero
+        : DsMotion.fast;
+
+    // 单个 CustomScrollView + sliver 懒构建（替代旧 ListView + Column +
+    // 每段 shrinkWrap GridView）：只构建视口附近的网格条目，不再一次性挂起全部图片。
+    final Widget scroll = CustomScrollView(
+      key: _viewportKey,
+      controller: _scroll,
+      slivers: <Widget>[
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(
+            DsSpace.lg,
+            DsSpace.lg,
+            DsSpace.lg,
+            0,
+          ),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                // 第 3 段：标题行（滚动继续后最终隐藏）
+                AnimatedSize(
+                  duration: headerMotion,
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: _headerLevel >= 3
+                      ? const SizedBox(width: double.infinity)
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            // 顶部命令条：白/深色自适应圆角卡 + 统一胶囊按钮。
+                            // 标题/计数在左，高频动作在右；窄屏下计数自动省略，不挤压按钮。
+                            Container(
+                              padding: const EdgeInsets.fromLTRB(
+                                14,
+                                10,
+                                10,
+                                10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: DsColors.surface.withValues(
+                                  alpha: DsColors.isDark ? 0.72 : 0.90,
+                                ),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: DsColors.outline.withValues(
+                                    alpha: DsColors.isDark ? 0.70 : 0.55,
+                                  ),
+                                ),
+                                boxShadow: DsColors.isDark
+                                    ? null
+                                    : const <BoxShadow>[
+                                        BoxShadow(
+                                          color: Color(0x0C17365D),
+                                          blurRadius: 18,
+                                          offset: Offset(0, 8),
+                                        ),
+                                      ],
+                              ),
+                              child: Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        Text(
+                                          isImage ? '图片' : '视频',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 23,
+                                            height: 1.1,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: -0.4,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          '${list.length} 项 · ${_fmtBytes(totalBytes)}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: DsColors.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  _HeaderActionButton(
+                                    key: const ValueKey('media.header.sort'),
+                                    icon: Icons.sort_rounded,
+                                    label: '排序',
+                                    onPressed: _showSortSheet,
+                                  ),
+                                  if (isImage) ...<Widget>[
+                                    const SizedBox(width: 4),
+                                    _HeaderActionButton(
+                                      key: const ValueKey(
+                                        'media.header.albums',
+                                      ),
+                                      icon: Icons.photo_library_outlined,
+                                      label: '相簿',
+                                      onPressed: () => Navigator.of(context)
+                                          .push(
+                                            MaterialPageRoute<void>(
+                                              builder: (_) =>
+                                                  const AlbumOverviewPage(),
+                                            ),
+                                          ),
+                                    ),
+                                  ],
+                                  const SizedBox(width: 4),
+                                  _HeaderActionButton(
+                                    key: const ValueKey('media.header.select'),
+                                    icon: _selecting
+                                        ? Icons.check_rounded
+                                        : Icons.check_box_outlined,
+                                    label: _selecting ? '完成' : '选择',
+                                    highlighted: _selecting,
+                                    onPressed: _selecting
+                                        ? _exitSelection
+                                        : (list.isEmpty
+                                              ? null
+                                              : () => _enterSelection()),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: DsSpace.md),
+                          ],
+                        ),
+                ),
+                // 第 1 段：搜索框最先收起
+                AnimatedSize(
+                  duration: headerMotion,
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: _headerLevel >= 1
+                      ? const SizedBox(width: double.infinity)
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: DsSpace.xs,
+                              ),
+                              child: DsSearchField(
+                                hint: isImage ? '搜索图片文件名或备注' : '搜索视频文件名或备注',
+                                controller: _search,
+                                onChanged: (_) => setState(() {}),
+                              ),
+                            ),
+                            const SizedBox(height: DsSpace.md),
+                          ],
+                        ),
+                ),
+                // 第 2 段：分类胶囊随后收起；高度留足并不裁剪缩放/光晕动效。
+                AnimatedSize(
+                  duration: headerMotion,
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: _headerLevel >= 2
+                      ? const SizedBox(width: double.infinity)
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            SizedBox(
+                              height: 46,
+                              child: ListView.separated(
+                                clipBehavior: Clip.none,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 4,
+                                ),
+                                scrollDirection: Axis.horizontal,
+                                itemCount: chips.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(width: DsSpace.sm),
+                                itemBuilder: (_, i) => Center(
+                                  child: DsFilterChip(
+                                    label: chips[i],
+                                    selected: _chip == i,
+                                    onTap: () => setState(() => _chip = i),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: DsSpace.lg),
+                          ],
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (list.isEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: DsSpace.lg),
+            sliver: SliverToBoxAdapter(
+              child: DsEmptyState(
+                icon: isImage
+                    ? Icons.photo_outlined
+                    : Icons.movie_creation_outlined,
+                title: isImage ? '还没有图片' : '还没有视频',
+                message: isImage
+                    ? '从解密后的明文文件夹导入，或把文件放进导入目录后扫码导入。\n导入后以 CBOX 加密对象保存，并自动生成时间轴与相簿。'
+                    : '导入的视频同样全程流式解密播放，不会产生明文文件。',
+                // 真实库与独立诱饵库都有各自的会话句柄，导入入口保持一致。
+                action: DsButton(
+                  label: '导入数据',
+                  icon: Icons.add_rounded,
+                  expand: false,
+                  tone: DsButtonTone.tonal,
+                  onPressed: _importing ? null : _importSheet,
+                ),
+              ),
+            ),
+          )
+        else ...[
+          ..._buildBrowseSlivers(list, st),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: DsSpace.lg),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                children: <Widget>[
+                  const SizedBox(height: DsSpace.md),
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: _importing ? null : _importSheet,
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: Text(_importing ? '导入中…' : '导入数据'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+        // 底部留白：非多选 110（避开底部 Dock），多选时由批量条让出空间。
+        SliverToBoxAdapter(
+          child: SizedBox(height: _selecting ? DsSpace.xxl : 110),
+        ),
+      ],
+    );
+
+    // C6 双指捏合列数 + M1 长按拖动刷选：手势层包住单滚动视图。
+    // 捏合走 Listener 原始指针不抢手势；长按/移动识别无条件挂载（M1 统一入口：
+    // 普通态长按拖动也直接刷选，长按未移动松手才打开操作面板）。
+    final Widget scroller = list.isEmpty
+        ? scroll
+        : PinchColumnDetector(
+            columns: st.gridColumns,
+            onColumnsChanged: _onPinchColumns,
+            onPointerCountChanged: _onGridPointerCountChanged,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onLongPressStart: _onGridLongPressStart,
+              onLongPressMoveUpdate: _onGridLongPressMoveUpdate,
+              onLongPressEnd: _onGridLongPressEnd,
+              onLongPressCancel: _onGridLongPressCancel,
+              child: scroll,
+            ),
+          );
+
+    return Column(
+      children: [
+        Expanded(child: scroller),
+        // C7 底部批量操作条：位于导航 Dock 之上；出现时列表视口自动收缩，不遮挡尾部条目。
+        if (_selecting)
+          Padding(
+            padding: EdgeInsets.only(bottom: dsBottomBarInset(context)),
+            child: SelBatchBar(
+              capabilities: caps,
+              allSelected: allSelected,
+              onToggleSelectAll: _batchBusy || list.isEmpty
+                  ? null
+                  : () => _toggleSelectAll(list),
+              onFavorite: caps.canFavorite ? () => _batchFavorite(true) : null,
+              onUnfavorite: caps.canUnfavorite
+                  ? () => _batchFavorite(false)
+                  : null,
+              onAddToAlbum: caps.canAddToAlbum
+                  ? () => _batchAddToAlbum(list)
+                  : null,
+              onExportEncrypted: _batchBusy || caps.count == 0
+                  ? null
+                  : () => _batchExportEncrypted(list),
+              onRecycle: caps.canRecycle ? _batchRecycle : null,
+              onExit: _exitSelection,
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// 懒构建网格 sliver：只挂载视口附近的条目。此前是「ListView + Column +
+  /// 每段 shrinkWrap GridView」，导入 40 张后一次 build 会挂起全部 tile；
+  /// sliver 版本在首帧、筛选/选择切换与滚动时都只布局可见区域。
+  /// 列数 / 圆角 / 间距都来自 AppSettings，items 用原排序列表的全局下标。
+  Widget _gridSliver(List<Entry> list, int start, int end, AppSettings st) {
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: DsSpace.lg),
+      sliver: SliverGrid(
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: st.gridColumns,
+          mainAxisSpacing: st.gridSpacing,
+          crossAxisSpacing: st.gridSpacing,
+          childAspectRatio: 1,
+        ),
+        delegate: SliverChildBuilderDelegate((BuildContext context, int local) {
+          final int i = start + local;
+          _prefetchFrom(list, i, st);
+          return _buildTile(list[i], i, list, st);
+        }, childCount: end - start),
+      ),
+    );
+  }
+
+  /// C2：对 C5 排序后的同一份列表插入「年 → 日」分组头（sliver 版本），不重排任何条目。
+  List<Widget> _buildBrowseSlivers(List<Entry> list, AppSettings st) {
+    if (!st.timelineGrouped) {
+      return <Widget>[_gridSliver(list, 0, list.length, st)];
+    }
+    final List<TimelineYearSection> years = buildTimelineYears(<int>[
+      for (final Entry e in list) e.takenAt,
+    ], now: DateTime.now());
+    final List<Widget> slivers = <Widget>[];
+    for (int yi = 0; yi < years.length; yi++) {
+      final TimelineYearSection year = years[yi];
+      slivers.add(
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: DsSpace.lg),
+          sliver: SliverToBoxAdapter(
+            child: _TimelineYearHeader(
+              year: year.year,
+              count: year.count,
+              first: yi == 0,
+            ),
+          ),
+        ),
+      );
+      for (int di = 0; di < year.days.length; di++) {
+        final TimelineDaySection day = year.days[di];
+        slivers.add(
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: DsSpace.lg),
+            sliver: SliverToBoxAdapter(
+              child: _TimelineDayHeader(
+                label: day.label,
+                count: day.count,
+                first: di == 0,
+              ),
+            ),
+          ),
+        );
+        slivers.add(_gridSliver(list, day.start, day.end, st));
+      }
+    }
+    return slivers;
+  }
+
+  /// 网格缩略图解码宽度（物理像素）：按当前列数/间距/设备 DPR 计算，
+  /// 避免把 512/1024 的缩略图按原尺寸整幅解码进内存（40 张时内存/解码开销显著）。
+  int? _tileDecodeWidth(AppSettings st) {
+    final double screenW = MediaQuery.sizeOf(context).width;
+    final double dpr = MediaQuery.devicePixelRatioOf(context);
+    final int cols = st.gridColumns < 1 ? 1 : st.gridColumns;
+    final double tileW =
+        (screenW - DsSpace.lg * 2 - st.gridSpacing * (cols - 1)) / cols;
+    if (!tileW.isFinite || tileW <= 0 || !dpr.isFinite || dpr <= 0) return null;
+    final int px = (tileW * dpr).ceil();
+    return px > 0 ? px : null;
+  }
+
+  /// 预取当前可见 tile 之后约两行（按列数）：sliver 只构建视口附近，滚动时
+  /// 由新可见 tile 依次触发下一段预取；loadThumb 内部去重，不会重复解密。
+  void _prefetchFrom(List<Entry> list, int i, AppSettings st) {
+    final int cols = st.gridColumns.clamp(1, 8);
+    final int start = i + 1;
+    final int end = (i + 1 + cols * 2).clamp(0, list.length);
+    if (start >= end) return;
+    ref
+        .read(libraryProvider.notifier)
+        .prefetchThumbs(list.sublist(start, end), limit: cols * 2);
+  }
+
+  Widget _buildTile(Entry e, int index, List<Entry> list, AppSettings st) {
+    final bool selected = _selected.contains(e.id);
+    final bool isImage = e.kind == EntryKind.image;
+    // 每格独立 RepaintBoundary：选中遮罩/图片解码时只重绘单个 tile，不牵连整片网格。
+    return RepaintBoundary(
+      child: KeyedSubtree(
+        key: _tileKey(e.id),
+        child: Semantics(
+          label: e.fileName,
+          button: true,
+          selected: _selecting ? selected : null,
+          child: Material(
+            color: DsColors.surfaceAlt,
+            borderRadius: BorderRadius.circular(st.gridCorner),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => _onTileTap(e, index, list),
+              // 长按统一交给网格级 GestureDetector（M1）：普通态长按拖动 = 刷选、
+              // 未移动松手 = 操作面板；这里不再挂 onLongPress，避免两套手势竞争。
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  CbxThumb(
+                    key: ValueKey<String>('thumb.${e.id}'),
+                    entry: e,
+                    veil: previewVeilModeFrom(
+                      st.previewVeilMode,
+                      st.blurPreviews,
+                    ),
+                    cacheWidth: _tileDecodeWidth(st),
+                    placeholder: Icon(
+                      isImage ? Icons.image_outlined : Icons.movie_outlined,
+                      color: DsColors.textTertiary,
+                      size: 30,
+                    ),
+                  ),
+                  if (_selecting && selected)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: ColoredBox(
+                          color: DsColors.primary.withValues(alpha: 0.14),
+                        ),
+                      ),
+                    ),
+                  if (e.favorite)
+                    Positioned(
+                      top: _selecting ? null : 6,
+                      bottom: _selecting ? 6 : null,
+                      right: 6,
+                      child: const Icon(
+                        Icons.favorite_rounded,
+                        size: 16,
+                        color: Colors.white,
+                        shadows: [Shadow(blurRadius: 4, color: Colors.black45)],
+                      ),
+                    ),
+                  // 多选态隐藏收件箱蓝点，避免与选择指示器混淆。
+                  if (e.inbox && !_selecting)
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      child: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                          color: DsColors.primary,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                  if (_selecting)
+                    Positioned(
+                      top: 4,
+                      right: 4,
+                      child: Container(
+                        width: 16,
+                        height: 16,
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? DsColors.primary
+                              : Colors.black.withValues(alpha: 0.20),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.9),
+                            width: 1.2,
+                          ),
+                        ),
+                        child: selected
+                            ? const Icon(
+                                Icons.check_rounded,
+                                size: 11,
+                                color: Colors.white,
+                              )
+                            : null,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FilesTab extends ConsumerStatefulWidget {
+  const _FilesTab();
+
+  @override
+  ConsumerState<_FilesTab> createState() => _FilesTabState();
+}
+
+class _FilesTabState extends ConsumerState<_FilesTab> {
+  final TextEditingController _search = TextEditingController();
+  bool _importing = false;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  /// 文件 Tab 多选导入（OPEN_DOCUMENT，零权限；共用 import_flow 管线）。
+  Future<void> _filesImport() async {
+    if (!Platform.isAndroid) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('文件选择器仅在 Android 设备可用')));
+      return;
+    }
+    final List<SafEntry> entries = await SafBridge.instance.pickFiles();
+    if (entries.isEmpty || !mounted) return;
+    const String source = '文件选择器';
+    await importPickedEntries(
+      ref: ref,
+      context: context,
+      source: '$source（${entries.length} 个文件）',
+      entries: entries,
+      onImporting: (bool v) {
+        if (mounted) setState(() => _importing = v);
+      },
+      onResult: (ImportOutcome out) async {
+        if (!mounted) return;
+        await showImportResultSheet(context, source, out);
+      },
+      onError: (Object e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('导入失败：$e')));
+        }
+      },
+    );
+  }
+
+  String _fmt(int n) => n < 1024
+      ? '$n B'
+      : n < 1024 * 1024
+      ? '${(n / 1024).toStringAsFixed(1)} KB'
+      : '${(n / 1024 / 1024).toStringAsFixed(1)} MB';
+
+  @override
+  Widget build(BuildContext context) {
+    final LibraryState lib = ref.watch(libraryProvider);
+    final List<Entry> all = lib.byKind(EntryKind.file);
+    final String q = _search.text.trim().toLowerCase();
+    final List<Entry> files = q.isEmpty
+        ? all
+        : all
+              .where(
+                (e) =>
+                    e.fileName.toLowerCase().contains(q) ||
+                    e.note.toLowerCase().contains(q),
+              )
+              .toList();
+    final int total = files.fold(0, (s, e) => s + e.plainSize);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(
+        DsSpace.lg,
+        DsSpace.lg,
+        DsSpace.lg,
+        110,
+      ),
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: DsSpace.xs),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              const Text(
+                '文件',
+                style: TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.4,
+                ),
+              ),
+              const SizedBox(width: DsSpace.sm),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 5),
+                child: Text(
+                  '${files.length} 项 · ${_fmt(total)}',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: DsColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: DsSpace.md),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: DsSpace.xs),
+          child: DsSearchField(
+            hint: '搜索文件名或备注',
+            controller: _search,
+            onChanged: (_) => setState(() {}),
+          ),
+        ),
+        const SizedBox(height: DsSpace.lg),
+        if (all.isEmpty)
+          DsEmptyState(
+            icon: Icons.folder_open_rounded,
+            title: '还没有文件',
+            message: '非图片/视频的文档会归类到这里；点击「导入文件」多选导入，或到「图片」页用照片/文件夹批量导入。',
+            action: DsButton(
+              label: '导入文件',
+              icon: Icons.add_rounded,
+              expand: false,
+              tone: DsButtonTone.tonal,
+              onPressed: _importing ? null : () => _filesImport(),
+            ),
+          )
+        else if (files.isEmpty)
+          DsEmptyState(
+            icon: Icons.search_off_rounded,
+            title: '没有匹配的文件',
+            message: '没有文件名或备注包含「${_search.text.trim()}」的文件。',
+            action: DsButton(
+              label: '清空搜索',
+              icon: Icons.close_rounded,
+              expand: false,
+              tone: DsButtonTone.tonal,
+              onPressed: () => setState(() {
+                _search.clear();
+              }),
+            ),
+          )
+        else
+          DsCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (int i = 0; i < files.length; i++) ...[
+                  if (i > 0)
+                    const Padding(
+                      padding: EdgeInsets.only(left: 60),
+                      child: Divider(height: 1),
+                    ),
+                  _buildFileTile(files[i]),
+                ],
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildFileTile(Entry e) {
+    final FileTypeVisual visual = fileTypeVisualFor(e.fileName);
+    return DsListTile(
+      icon: visual.icon,
+      iconColor: visual.color,
+      iconBg: visual.color.withValues(alpha: 0.12),
+      title: e.fileName,
+      subtitle:
+          '${_fmt(e.plainSize)}${e.relPath != null ? ' · ${e.relPath}' : ''}',
+      showChevron: true,
+      onTap: () => Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => FileViewerPage(entry: e))),
+    );
+  }
+}
+
+class _SettingsTab extends ConsumerWidget {
+  const _SettingsTab();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // 胁迫密码进入的是无句柄、无真实数据的诱饵态：必须换用独立精简设置页，
+    // 绝不暴露主密码/胁迫密码/备份恢复/安全日志等真实安全入口。
+    if (ref.watch(vaultControllerProvider).isDecoy) {
+      return const _DecoySettingsTab();
+    }
+    final AppSettings st = ref.watch(settingsProvider);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(
+        DsSpace.lg,
+        DsSpace.lg,
+        DsSpace.lg,
+        110,
+      ),
+      children: [
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: DsSpace.xs),
+          child: Text(
+            '设置',
+            style: TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.4,
+            ),
+          ),
+        ),
+        const SizedBox(height: DsSpace.lg),
+        DsCard(
+          padding: const EdgeInsets.all(DsSpace.lg),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFF4FA3FF), DsColors.primary],
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(
+                  Icons.shield_rounded,
+                  color: Colors.white,
+                  size: 24,
+                ),
+              ),
+              const SizedBox(width: DsSpace.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '本地保险箱',
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    SizedBox(height: 2),
+                    Text(
+                      'AES-256-GCM · Argon2id · 仅本机回环',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: DsColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: DsColors.successSoft,
+                  borderRadius: BorderRadius.circular(DsRadius.pill),
+                ),
+                child: Text(
+                  '本地',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: DsColors.success,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: DsSpace.lg),
+        const SecurityScoreCard(),
+        const SizedBox(height: DsSpace.lg),
+        const MemoryUsageCard(),
+        const SizedBox(height: DsSpace.xl),
+        DsSection(
+          title: '设置分类',
+          children: [
+            DsListTile(
+              icon: Icons.palette_outlined,
+              title: '外观',
+              subtitle:
+                  '主题 ${themeModeLabel(st.themeMode)} · 网格 ${st.gridColumns} 列 · 触感与动效',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const AppearanceSettingsPage(),
+                ),
+              ),
+            ),
+            DsListTile(
+              icon: Icons.shield_outlined,
+              title: '安全',
+              subtitle: '自动锁定 ${st.autoLockSeconds} 秒 · 截屏保护 · 主密码与进阶安全',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const SecuritySettingsPage(),
+                ),
+              ),
+            ),
+            DsListTile(
+              icon: Icons.play_circle_outline_rounded,
+              title: '播放与查看器',
+              subtitle: '倍速 · 画中画 · 手势与查看器',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const PlaybackSettingsPage(),
+                ),
+              ),
+            ),
+            DsListTile(
+              icon: Icons.folder_outlined,
+              title: '数据与备份',
+              subtitle: '导入 · 整库备份 · 回收站与查重',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const DataSettingsPage(),
+                ),
+              ),
+            ),
+            DsListTile(
+              icon: Icons.verified_user_outlined,
+              title: '权限管理',
+              subtitle: '查看权限状态 · 主动开启通知/旧版存储权限',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const PermissionCenterPage(),
+                ),
+              ),
+            ),
+            DsListTile(
+              icon: Icons.info_outline_rounded,
+              title: '关于',
+              subtitle: '版本 ${AboutSettingsPage.appVersion}',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const AboutSettingsPage(),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// 诱饵态设置页：与正常保险箱一样包含外观、安全、播放、数据、关于等完整分类，
+/// 只隐藏会碰真实凭据/真实数据或暴露真实历史的敏感项（修改主密码、胁迫密码、保险库
+/// 备份/恢复、安全日志、伪装壳等）。诱饵库是独立加密库，因此其导入/回收站/存储分析
+/// 都使用当前诱饵会话句柄与诱饵目录，正常可用且不会触碰真实库。
+class _DecoySettingsTab extends ConsumerWidget {
+  const _DecoySettingsTab();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ListView(
+      key: const ValueKey('settings.decoy'),
+      padding: const EdgeInsets.fromLTRB(
+        DsSpace.lg,
+        DsSpace.lg,
+        DsSpace.lg,
+        110,
+      ),
+      children: [
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: DsSpace.xs),
+          child: Text(
+            '设置',
+            style: TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.4,
+            ),
+          ),
+        ),
+        const SizedBox(height: DsSpace.lg),
+        DsCard(
+          padding: const EdgeInsets.all(DsSpace.lg),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFF4FA3FF), DsColors.primary],
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(
+                  Icons.shield_rounded,
+                  color: Colors.white,
+                  size: 24,
+                ),
+              ),
+              const SizedBox(width: DsSpace.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '本地保险箱',
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'AES-256-GCM · Argon2id · 数据仅保存在本机',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: DsColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: DsSpace.xl),
+        DsSection(
+          title: '设置分类',
+          children: [
+            DsListTile(
+              icon: Icons.palette_outlined,
+              title: '外观',
+              subtitle: '主题 · 深色时间表 · 网格与缩略图 · 触感与动效',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const AppearanceSettingsPage(),
+                ),
+              ),
+            ),
+            DsListTile(
+              icon: Icons.shield_outlined,
+              title: '安全',
+              subtitle: '自动锁定 · 截屏保护 · 模糊预览 · 接近感应',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const SecuritySettingsPage(decoy: true),
+                ),
+              ),
+            ),
+            DsListTile(
+              icon: Icons.play_circle_outline_rounded,
+              title: '播放与查看器',
+              subtitle: '倍速 · 画中画 · 手势 · 查看器布局',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const PlaybackSettingsPage(),
+                ),
+              ),
+            ),
+            DsListTile(
+              icon: Icons.folder_outlined,
+              title: '数据',
+              subtitle: '导入 · 存储分析 · 回收站与查重',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const DataSettingsPage(decoy: true),
+                ),
+              ),
+            ),
+            DsListTile(
+              icon: Icons.verified_user_outlined,
+              title: '权限管理',
+              subtitle: '查看权限状态 · 主动开启通知/旧版存储权限',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const PermissionCenterPage(),
+                ),
+              ),
+            ),
+            DsListTile(
+              icon: Icons.info_outline_rounded,
+              title: '关于',
+              subtitle: '版本 ${AboutSettingsPage.appVersion}',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const AboutSettingsPage(),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: DsSpace.xl),
+        DsSection(
+          title: '会话',
+          children: [
+            DsListTile(
+              key: const ValueKey('decoy.lockNow'),
+              icon: Icons.lock_outline_rounded,
+              title: '立即锁定',
+              subtitle: '关闭当前页面并回到锁屏',
+              onTap: () {
+                final ScaffoldMessengerState? messenger =
+                    ScaffoldMessenger.maybeOf(context);
+                messenger?.clearSnackBars();
+                messenger?.removeCurrentSnackBar();
+                Navigator.of(context)
+                    .popUntil((Route<dynamic> route) => route.isFirst);
+                ref.read(vaultControllerProvider.notifier).lock();
+                ref.read(stageProvider.notifier).go(AppStage.lock);
+              },
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// C2 时间轴年份分组头。
+class _TimelineYearHeader extends StatelessWidget {
+  const _TimelineYearHeader({
+    required this.year,
+    required this.count,
+    required this.first,
+  });
+
+  final int year;
+  final int count;
+  final bool first;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(top: first ? 0 : DsSpace.lg, bottom: DsSpace.xs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text(
+            '$year年',
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.2,
+            ),
+          ),
+          const SizedBox(width: DsSpace.sm),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 3),
+            child: Text(
+              '$count 项',
+              style: TextStyle(fontSize: 12, color: DsColors.textTertiary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// C2 时间轴日期分组头（今天 / 昨天 / M月d日）。
+class _TimelineDayHeader extends StatelessWidget {
+  const _TimelineDayHeader({
+    required this.label,
+    required this.count,
+    required this.first,
+  });
+
+  final String label;
+  final int count;
+  final bool first;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        top: first ? DsSpace.xs : DsSpace.lg,
+        bottom: DsSpace.sm,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 3,
+            height: 14,
+            decoration: BoxDecoration(
+              color: DsColors.primary,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(width: DsSpace.sm),
+          Text(
+            '$count 项',
+            style: TextStyle(fontSize: 12, color: DsColors.textTertiary),
+          ),
+        ],
+      ),
+    );
+  }
+}

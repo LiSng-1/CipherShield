@@ -1,0 +1,692 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../bridge/cbx_core.dart';
+import '../security/secure_erase.dart';
+import '../security/security_log.dart';
+import 'models.dart';
+import 'settings_provider.dart';
+import 'thumb_cache.dart';
+import 'vault_controller.dart';
+
+const int _dayMs = 86400000;
+
+/// 判断一个回收站条目是否已超过保留期（纯函数，便于单测）。
+bool isRecycleExpired({
+  required int? recycledAt,
+  required int retentionDays,
+  required int nowMs,
+}) {
+  if (recycledAt == null) return false;
+  final int days = retentionDays.clamp(1, 3650);
+  return nowMs - recycledAt >= days * _dayMs;
+}
+
+class LibraryState {
+  const LibraryState({
+    required this.loaded,
+    this.entries = const <Entry>[],
+    this.albums = const <Album>[],
+  });
+  final bool loaded;
+  final List<Entry> entries;
+  final List<Album> albums;
+
+  List<Entry> get active => entries.where((e) => !e.recycled).toList();
+  List<Entry> get recycled => entries.where((e) => e.recycled).toList();
+
+  List<Entry> byKind(EntryKind k) => active.where((e) => e.kind == k).toList();
+  int get totalPlainBytes => active.fold(0, (s, e) => s + e.plainSize);
+  int get recycledBytes => recycled.fold(0, (s, e) => s + e.plainSize);
+}
+
+class LibraryController extends Notifier<LibraryState> {
+  late CbxCore _core;
+  bool get _isMobile => Platform.isAndroid || Platform.isIOS;
+  int? _handle;
+  String? _dirPath;
+  final ThumbCache _thumbs = ThumbCache();
+  final Map<String, Future<Uint8List?>> _thumbInflight =
+      <String, Future<Uint8List?>>{};
+  int _thumbEpoch = 0;
+
+  /// 缩略图 LRU 当前占用字节（C11）。
+  int get thumbCacheBytes => _thumbs.byteLength;
+
+  /// 清空缩略图内存缓存，并让在途异步加载结果失效（避免锁定/切库后旧密文回填）。
+  void _clearThumbCache() {
+    _thumbs.clear();
+    _thumbInflight.clear();
+    _thumbEpoch++;
+  }
+
+  @override
+  LibraryState build() {
+    _core = CbxCore.instance();
+    ref.listen<VaultState>(
+      vaultControllerProvider,
+      (_, next) => _onVault(next),
+    );
+    final VaultState v = ref.read(vaultControllerProvider);
+    if (!_isMobile) {
+      final Directory dir = Directory(_desktopDir(false));
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      _dirPath = dir.path;
+      _onVaultSync(v);
+      return state;
+    }
+    Future<void>.microtask(() => _onVault(v));
+    return const LibraryState(loaded: false);
+  }
+
+  static String _desktopDir(bool decoy) =>
+      '${debugDesktopVaultRootOverride ?? '${Directory.systemTemp.path}/cipher_shield_test_vault'}${decoy ? '_decoy' : ''}';
+
+  Future<String> _mobileDir(bool decoy) async {
+    final Directory sup = await getApplicationSupportDirectory();
+    final Directory base = Directory(
+      '${sup.path}/${decoy ? 'vault_decoy' : 'vault'}',
+    );
+    if (!await base.exists()) await base.create(recursive: true);
+    return base.path;
+  }
+
+  void _onVaultSync(VaultState v) {
+    if (v.phase == VaultPhase.unlocked && v.handle != null) {
+      if (_handle != v.handle) _clearThumbCache();
+      _handle = v.handle;
+      _dirPath = _desktopDir(false);
+      state = _loadSync(v.handle!);
+      // 解锁后执行到期清理；无到期项时为零写零删除。
+      unawaited(purgeExpiredRecycle());
+    } else if (v.phase == VaultPhase.decoy) {
+      if (_handle != v.handle) _clearThumbCache();
+      _handle = v.handle;
+      _dirPath = _desktopDir(true);
+      Directory(_dirPath!).createSync(recursive: true);
+      // 独立诱饵库：与真实库相同布局/索引加密，只是使用它自己的 VMK 与目录。
+      state = v.handle == null
+          ? const LibraryState(loaded: true)
+          : _loadSync(v.handle!);
+      if (v.handle != null) unawaited(purgeExpiredRecycle());
+    } else {
+      _handle = null;
+      _clearThumbCache();
+      state = const LibraryState(loaded: false);
+    }
+  }
+
+  Future<void> _onVault(VaultState v) async {
+    if (v.phase == VaultPhase.unlocked && v.handle != null) {
+      if (_handle != v.handle) _clearThumbCache();
+      _handle = v.handle;
+      if (_isMobile) {
+        _dirPath = await _mobileDir(false);
+      } else {
+        _dirPath = _desktopDir(false);
+        Directory(_dirPath!).createSync(recursive: true);
+      }
+      state = await _loadAsync(v.handle!);
+      await purgeExpiredRecycle();
+    } else if (v.phase == VaultPhase.decoy) {
+      if (_handle != v.handle) _clearThumbCache();
+      _handle = v.handle;
+      if (_isMobile) {
+        _dirPath = await _mobileDir(true);
+      } else {
+        _dirPath = _desktopDir(true);
+        Directory(_dirPath!).createSync(recursive: true);
+      }
+      state = v.handle == null
+          ? const LibraryState(loaded: true)
+          : await _loadAsync(v.handle!);
+      if (v.handle != null) await purgeExpiredRecycle();
+    } else {
+      _handle = null;
+      state = const LibraryState(loaded: false);
+    }
+  }
+
+  File _indexFile() => File(
+    '${_dirPath ?? debugDesktopVaultRootOverride ?? '${Directory.systemTemp.path}/cipher_shield_test_vault'}/index.enc',
+  );
+
+  LibraryState _loadSync(int handle) {
+    try {
+      final File f = _indexFile();
+      if (!f.existsSync()) return const LibraryState(loaded: true);
+      final Uint8List plain = _core.decryptIndex(handle, f.readAsBytesSync());
+      final VaultIndex idx = VaultIndex.fromJson(
+        jsonDecode(utf8.decode(plain)) as Map<String, dynamic>,
+      );
+      return LibraryState(
+        loaded: true,
+        entries: idx.entries,
+        albums: idx.albums,
+      );
+    } catch (_) {
+      return const LibraryState(loaded: true);
+    }
+  }
+
+  Future<LibraryState> _loadAsync(int handle) async {
+    try {
+      String? dir = _dirPath;
+      if (dir == null) {
+        final Directory sup = await getApplicationSupportDirectory();
+        final Directory base = Directory('${sup.path}/vault');
+        if (!await base.exists()) await base.create(recursive: true);
+        _dirPath = dir = base.path;
+      }
+      final File f = File('$dir/index.enc');
+      if (!await f.exists()) return const LibraryState(loaded: true);
+      final Uint8List plain = _core.decryptIndex(handle, await f.readAsBytes());
+      final VaultIndex idx = VaultIndex.fromJson(
+        jsonDecode(utf8.decode(plain)) as Map<String, dynamic>,
+      );
+      return LibraryState(
+        loaded: true,
+        entries: idx.entries,
+        albums: idx.albums,
+      );
+    } catch (_) {
+      return const LibraryState(loaded: true);
+    }
+  }
+
+  Future<void> _persist(LibraryState next) async {
+    final int? h = _handle;
+    // 真实库/独立诱饵库各自使用自己的 handle 与目录；没有会话句柄才不落盘。
+    if (h == null) return;
+    final Uint8List plain = Uint8List.fromList(
+      utf8.encode(
+        jsonEncode(
+          VaultIndex(entries: next.entries, albums: next.albums).toJson(),
+        ),
+      ),
+    );
+    final Uint8List cipher = _core.encryptIndex(h, plain);
+    String? dir = _dirPath;
+    if (dir == null) {
+      if (!_isMobile) {
+        dir =
+            debugDesktopVaultRootOverride ??
+            '${Directory.systemTemp.path}/cipher_shield_test_vault';
+      } else {
+        final Directory sup = await getApplicationSupportDirectory();
+        dir = '${sup.path}/vault';
+      }
+      _dirPath = dir;
+    }
+    final File f = File('$dir/index.enc');
+    if (!_isMobile) {
+      final File tmp = File('${f.path}.tmp');
+      tmp.writeAsBytesSync(cipher, flush: true);
+      tmp.renameSync(f.path);
+    } else {
+      final File tmp = File('${f.path}.tmp');
+      await tmp.writeAsBytes(cipher, flush: true);
+      await tmp.rename(f.path);
+    }
+  }
+
+  /// 自动清理超过回收站保留期的项目（真实库/独立诱饵库都可执行）。
+  /// 返回本次彻底删除的数量。无会话句柄的锁定态/旧版无库诱饵态返回 0。
+  Future<int> purgeExpiredRecycle({int? nowMs}) async {
+    if (_handle == null) return 0;
+    final int days = ref.read(settingsProvider).recycleRetentionDays;
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final List<String> expired = state.entries
+        .where(
+          (Entry e) =>
+              e.recycled &&
+              isRecycleExpired(
+                recycledAt: e.recycledAt,
+                retentionDays: days,
+                nowMs: now,
+              ),
+        )
+        .map((Entry e) => e.id)
+        .toList();
+    if (expired.isEmpty) return 0;
+    try {
+      await purge(expired);
+      return expired.length;
+    } catch (_) {
+      // 自动清理失败不能影响解锁/打开设置；下次解锁仍会重试，条目不会丢失。
+      return 0;
+    }
+  }
+
+  Future<void> _update(List<Entry> entries) async {
+    final LibraryState next = LibraryState(
+      loaded: true,
+      entries: entries,
+      albums: state.albums,
+    );
+    state = next;
+    await _persist(next);
+  }
+
+  Future<void> _updateAll(List<Entry> entries, List<Album> albums) async {
+    final LibraryState next = LibraryState(
+      loaded: true,
+      entries: entries,
+      albums: albums,
+    );
+    state = next;
+    await _persist(next);
+  }
+
+  /// 追加导入条目并持久化索引。
+  Future<void> addImported(List<Entry> imported) async {
+    await _update(<Entry>[...state.entries, ...imported]);
+  }
+
+  /// 重新加密落盘当前索引（用于导入后已入库条目的缩略图/尺寸被异步回填）。
+  Future<void> persistCurrent() async {
+    if (_handle == null) return;
+    await _persist(state);
+  }
+
+  /// 重命名条目显示文件名（仅改索引显示名，不改已加密对象内容）。
+  Future<void> renameEntry(String id, String newName) async {
+    final String name = newName.trim();
+    if (name.isEmpty) return;
+    await _update(
+      state.entries.map((e) {
+        if (e.id == id) e.fileName = name;
+        return e;
+      }).toList(),
+    );
+  }
+
+  Future<void> toggleFavorite(String id) async {
+    await _update(
+      state.entries.map((e) {
+        if (e.id == id) e.favorite = !e.favorite;
+        return e;
+      }).toList(),
+    );
+  }
+
+  Future<void> setInbox(List<String> ids, bool inbox) async {
+    final Set<String> set = ids.toSet();
+    await _update(
+      state.entries.map((e) {
+        if (set.contains(e.id)) e.inbox = inbox;
+        return e;
+      }).toList(),
+    );
+  }
+
+  Future<void> setFavorite(List<String> ids, bool fav) async {
+    final Set<String> set = ids.toSet();
+    await _update(
+      state.entries.map((e) {
+        if (set.contains(e.id)) e.favorite = fav;
+        return e;
+      }).toList(),
+    );
+  }
+
+  /// 移入回收站（软删除）。
+  Future<void> moveToRecycle(List<String> ids) async {
+    final Set<String> set = ids.toSet();
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    await _update(
+      state.entries.map((e) {
+        if (set.contains(e.id) && !e.recycled) e.recycledAt = now;
+        return e;
+      }).toList(),
+    );
+  }
+
+  Future<void> restore(List<String> ids) async {
+    final Set<String> set = ids.toSet();
+    await _update(
+      state.entries.map((e) {
+        if (set.contains(e.id)) e.recycledAt = null;
+        return e;
+      }).toList(),
+    );
+  }
+
+  /// 永久删除：先对密文对象/缩略图做 随机→零→随机 三遍覆写并 truncate/删除，
+  /// 再从索引移除条目。密文本身已加密；覆写在 Android 闪存上是 best-effort
+  /// （FTL 磨损均衡不保证同一物理块擦除），但可防普通文件恢复工具 carve 旧文件。
+  Future<void> purge(List<String> ids) async {
+    final Set<String> set = ids.toSet();
+    final String? dir = _dirPath;
+    for (final Entry e in state.entries.where((e) => set.contains(e.id))) {
+      if (dir != null) {
+        for (final String p in <String>[
+          '$dir/objects/${e.id}.cbox',
+          if (e.thumbRef != null) '$dir/thumbs/${e.thumbRef}.cbox',
+        ]) {
+          final File f = File(p);
+          if (f.existsSync()) {
+            await SecureErase.eraseFile(f);
+          }
+        }
+      }
+    }
+    final List<Entry> remaining = state.entries
+        .where((e) => !set.contains(e.id))
+        .toList();
+    final List<Album> albums = state.albums.map((a) {
+      if (a.coverId != null && set.contains(a.coverId)) a.coverId = null;
+      return a;
+    }).toList();
+    await _updateAll(remaining, albums);
+    unawaited(
+      SecurityLog.append('op_purge_entry', detail: '永久删除 ${ids.length} 个条目'),
+    );
+  }
+
+  LibraryState get current => state;
+  int? get currentHandle => _handle;
+  String? get vaultDir => _dirPath;
+
+  // ------------------------- 相簿（D1–D6，id 为标识，名字仅显示） -------------------------
+
+  static String _newAlbumId() {
+    final String ts = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+    final String rnd = Random.secure()
+        .nextInt(0x10000)
+        .toRadixString(16)
+        .padLeft(4, '0');
+    return 'alb-$ts-$rnd';
+  }
+
+  List<Album> _sortedAlbums([List<Album>? src]) {
+    final List<Album> list = <Album>[...(src ?? state.albums)];
+    list.sort((a, b) => a.order.compareTo(b.order));
+    return list;
+  }
+
+  /// 相簿按 order 升序排列（用于总览与上下移排序）。
+  List<Album> get sortedAlbums => _sortedAlbums();
+
+  /// 当前活动条目中属于该相簿的条目（按 takenAt 倒序）。
+  List<Entry> albumEntries(String albumId) {
+    final List<Entry> list = state.active
+        .where((e) => e.albumIds.contains(albumId))
+        .toList();
+    list.sort((a, b) => b.takenAt.compareTo(a.takenAt));
+    return list;
+  }
+
+  /// 相簿封面：显式 coverId 仍在本册且未回收，否则自动取本册第一张有缩略图的条目。
+  Entry? albumCover(Album album) {
+    final List<Entry> list = albumEntries(album.id);
+    final String? cid = album.coverId;
+    if (cid != null) {
+      for (final Entry e in list) {
+        if (e.id == cid) return e;
+      }
+    }
+    for (final Entry e in list) {
+      if (e.thumbRef != null) return e;
+    }
+    return list.isEmpty ? null : list.first;
+  }
+
+  /// 新建相簿（可同时把若干条目移入）；返回新相簿。
+  Future<Album> createAlbum(
+    String name, {
+    List<String> addEntryIds = const <String>[],
+  }) async {
+    final String clean = name.trim().isEmpty ? '未命名相簿' : name.trim();
+    final List<Album> albums = _sortedAlbums();
+    final int nextOrder = albums.isEmpty ? 0 : albums.last.order + 1;
+    final Album album = Album(id: _newAlbumId(), name: clean, order: nextOrder);
+    final Set<String> add = addEntryIds.toSet();
+    final List<Entry> entries = add.isEmpty
+        ? state.entries
+        : state.entries.map((e) {
+            if (add.contains(e.id) && !e.albumIds.contains(album.id)) {
+              e.albumIds.add(album.id);
+            }
+            return e;
+          }).toList();
+    await _updateAll(entries, <Album>[...state.albums, album]);
+    return album;
+  }
+
+  /// 重命名相簿（id 不变，条目绑定不断链）。
+  Future<void> renameAlbum(String id, String name) async {
+    final String clean = name.trim();
+    if (clean.isEmpty) return;
+    await _updateAll(
+      state.entries,
+      state.albums.map((a) {
+        if (a.id == id) a.name = clean;
+        return a;
+      }).toList(),
+    );
+  }
+
+  /// 删除相簿：只解除绑定，不删除任何内容。
+  Future<void> deleteAlbum(String id) async {
+    final List<Entry> entries = state.entries.map((e) {
+      if (e.albumIds.contains(id)) e.albumIds.remove(id);
+      return e;
+    }).toList();
+    final List<Album> albums = _sortedAlbums()
+        .where((a) => a.id != id)
+        .toList();
+    for (int i = 0; i < albums.length; i++) {
+      albums[i].order = i;
+    }
+    await _updateAll(entries, albums);
+  }
+
+  /// 相簿上移/下移（delta=-1 上移，+1 下移），重排 order 并持久化。
+  Future<void> moveAlbum(String id, int delta) async {
+    final List<Album> albums = _sortedAlbums();
+    final int i = albums.indexWhere((a) => a.id == id);
+    final int j = i + delta;
+    if (i < 0 || j < 0 || j >= albums.length) return;
+    final Album tmp = albums[i];
+    albums[i] = albums[j];
+    albums[j] = tmp;
+    for (int k = 0; k < albums.length; k++) {
+      albums[k].order = k;
+    }
+    await _updateAll(state.entries, albums);
+  }
+
+  /// 设置相簿封面；entryId 为 null 时恢复自动封面。
+  Future<void> setAlbumCover(String albumId, String? entryId) async {
+    await _updateAll(
+      state.entries,
+      state.albums.map((a) {
+        if (a.id == albumId) a.coverId = entryId;
+        return a;
+      }).toList(),
+    );
+  }
+
+  /// 把条目移入相簿（按相簿 id 关联；可多选）。
+  Future<void> addToAlbum(String albumId, List<String> entryIds) async {
+    final Set<String> add = entryIds.toSet();
+    final bool exists = state.albums.any((a) => a.id == albumId);
+    if (!exists) return;
+    await _update(
+      state.entries.map((e) {
+        if (add.contains(e.id) && !e.albumIds.contains(albumId)) {
+          e.albumIds.add(albumId);
+        }
+        return e;
+      }).toList(),
+    );
+  }
+
+  /// 从相簿移除条目（只解绑，不删内容）。
+  Future<void> removeFromAlbum(String albumId, List<String> entryIds) async {
+    final Set<String> rm = entryIds.toSet();
+    await _update(
+      state.entries.map((e) {
+        if (rm.contains(e.id)) e.albumIds.remove(albumId);
+        return e;
+      }).toList(),
+    );
+  }
+
+  /// 输入新名即建册并移入（D4）。
+  Future<Album> moveEntriesToNewAlbum(String name, List<String> entryIds) =>
+      createAlbum(name, addEntryIds: entryIds);
+
+  Future<void> setPhashBatch(Map<String, String> hashes) async {
+    if (hashes.isEmpty) return;
+    await _update(
+      state.entries.map((e) {
+        final String? h = hashes[e.id];
+        if (h != null) e.phash = h;
+        return e;
+      }).toList(),
+    );
+  }
+
+  /// 解密缩略图（供网格加载）；走内存 LRU（按字节计量，null 作为有界 miss 缓存）。
+  Uint8List? readThumb(Entry e) {
+    final int? h = _handle;
+    if (h == null) return null;
+    return _thumbs.getOrLoad(
+      e.id,
+      () => ImportServiceBridge.readThumb(_core, _dirPath, h, e),
+    );
+  }
+
+  /// 仅取内存缓存命中（刷新 LRU）；首次构建直接探缓存，不阻塞 UI 线程。
+  Uint8List? peekThumb(Entry e) => _thumbs.peek(e.id);
+
+  /// 异步解密缩略图：文件读取走 Dart IO（不阻塞 UI），命中/负缓存立即返回；
+  /// 同一条目并发请求合并（in-flight 去重）；切换库/锁定时旧结果按 epoch 丢弃。
+  Future<Uint8List?> loadThumb(Entry e) {
+    final int? h = _handle;
+    if (h == null) return Future<Uint8List?>.value(null);
+    final Uint8List? hit = _thumbs.peek(e.id);
+    if (hit != null) return Future<Uint8List?>.value(hit);
+    if (_thumbs.isMiss(e.id)) return Future<Uint8List?>.value(null);
+    final Future<Uint8List?>? inflight = _thumbInflight[e.id];
+    if (inflight != null) return inflight;
+    final int epoch = _thumbEpoch;
+    final Future<Uint8List?> f = _loadThumbAsync(e, h, epoch);
+    _thumbInflight[e.id] = f;
+    f.whenComplete(() {
+      if (identical(_thumbInflight[e.id], f)) _thumbInflight.remove(e.id);
+    });
+    return f;
+  }
+
+  Future<Uint8List?> _loadThumbAsync(Entry e, int handle, int epoch) async {
+    final String? ref = e.thumbRef;
+    final String? dir = _dirPath;
+    if (ref == null || dir == null) return null;
+    final File f = File('$dir/thumbs/$ref.cbox');
+    try {
+      if (!await f.exists()) {
+        if (epoch == _thumbEpoch) _thumbs.recordMiss(e.id);
+        return null;
+      }
+      final Uint8List cipher = await f.readAsBytes();
+      if (epoch != _thumbEpoch || _handle != handle) return null;
+      // 解密必须留在持有 VMK 句柄的主 isolate；文件 IO 已异步让出。
+      final Uint8List plain = _core.decryptBytes(handle, cipher);
+      if (epoch != _thumbEpoch || _handle != handle) return null;
+      _thumbs.put(e.id, plain);
+      return plain;
+    } catch (_) {
+      if (epoch == _thumbEpoch) _thumbs.recordMiss(e.id);
+      return null;
+    }
+  }
+
+  /// 网格滚动/首屏预取：不阻塞、不 await；命中/在途/负缓存自动去重。
+  /// [limit] 限制本次发起的数量，避免一次预取太多把当前可见项挤出 LRU。
+  void prefetchThumbs(Iterable<Entry> entries, {int limit = 12}) {
+    if (_handle == null) return;
+    int started = 0;
+    for (final Entry e in entries) {
+      if (started >= limit) break;
+      if (_thumbs.containsKey(e.id) ||
+          _thumbs.isMiss(e.id) ||
+          _thumbInflight.containsKey(e.id)) {
+        continue;
+      }
+      unawaited(loadThumb(e));
+      started++;
+    }
+  }
+
+  /// 记录视频续播位置（毫秒；0 = 从头）。只原地更新 Entry 并落盘，不触发 state 通知：
+  /// 播放进度不参与界面展示，避免播放中每几秒重建图片/视频网格。索引落盘仍加密。
+  Future<void> savePlaybackPosition(String id, int positionMs) async {
+    final int safe = positionMs < 0 ? 0 : positionMs;
+    for (final Entry e in state.entries) {
+      if (e.id != id) continue;
+      if (e.playbackPositionMs == safe) return;
+      e.playbackPositionMs = safe;
+      await _persist(state);
+      return;
+    }
+  }
+
+  /// 关闭「记忆播放位置」时清除所有已存续播点（不保留观看进度）。
+  Future<void> clearPlaybackPositions() async {
+    bool changed = false;
+    for (final Entry e in state.entries) {
+      if (e.playbackPositionMs != 0) {
+        e.playbackPositionMs = 0;
+        changed = true;
+      }
+    }
+    if (changed) await _persist(state);
+  }
+
+  /// 解密对象原文（供查看器加载）。
+  Uint8List? readObject(Entry e) => _handle == null
+      ? null
+      : ImportServiceBridge.readObject(_core, _dirPath, _handle!, e);
+}
+
+/// 轻量读取桥（与 ImportService 共用同一磁盘布局）。
+abstract final class ImportServiceBridge {
+  static String _dir(String? d) =>
+      d ??
+      debugDesktopVaultRootOverride ??
+      '${Directory.systemTemp.path}/cipher_shield_test_vault';
+
+  static Uint8List? readThumb(CbxCore core, String? dir, int handle, Entry e) {
+    final String? ref = e.thumbRef;
+    if (ref == null) return null;
+    final File f = File('${_dir(dir)}/thumbs/$ref.cbox');
+    if (!f.existsSync()) return null;
+    try {
+      return core.decryptBytes(handle, f.readAsBytesSync());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Uint8List? readObject(CbxCore core, String? dir, int handle, Entry e) {
+    final File f = File('${_dir(dir)}/objects/${e.id}.cbox');
+    if (!f.existsSync()) return null;
+    try {
+      return core.decryptBytes(handle, f.readAsBytesSync());
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+final NotifierProvider<LibraryController, LibraryState> libraryProvider =
+    NotifierProvider<LibraryController, LibraryState>(LibraryController.new);

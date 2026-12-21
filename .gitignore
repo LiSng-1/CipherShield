@@ -1,0 +1,72 @@
+# Flutter / Dart
+.dart_tool/
+.pub-cache/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+.vscode/
+app/.pub-cache/
+
+# Rust
+/rust/target/
+rust/cbx_core/target/
+rust/cbx_recover/target/
+rust/tmp_test/
+**/*.rs.bk
+
+# Android（本地配置与签名材料）
+app/android/.gradle/
+app/android/.kotlin/
+app/android/local.properties
+key.properties
+local.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+
+# Rust 交叉编译产物（由 tools/build-rust-android.sh 从 rust/cbx_core 源码生成，不入库）
+app/android/app/src/main/jniLibs/
+
+# APK 完整性清单生成物（构建期由 tools/gen-integrity.py 生成并随包）
+app/android/app/src/main/assets/integrity.json
+app/android/app/src/main/assets/integrity.pub
+app/android/app/src/main/assets/integrity.key
+
+# 密钥与凭据（绝不入库）
+tools/keys/
+*.pem
+*.key
+.env
+.env.*
+
+# 构建产物 / 本地数据
+/dist/
+*.apk
+*.aab
+*.idsig
+*.cbk
+*.cbbx
+*.tgz
+*.zip
+*.log
+
+# 测试生成物与本地工作数据
+.workbuddy/
+.agents/
+docs/testing/
+docs/plans/
+**/__pycache__/
+.venv/
+venv/
+
+# 设备应用清单导出原始数据（含设备安装应用信息，仅供本机私人生成伪装形象）
+tools/app-icon-export/output/
+tools/app-icon-export/build/
+
+# 系统
+.DS_Store
+Thumbs.db

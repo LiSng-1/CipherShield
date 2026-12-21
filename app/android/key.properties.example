@@ -1,0 +1,32 @@
+# ============================================================================
+# CipherShield（密盾）Android 发布签名配置模板 key.properties.example
+#
+# 用法:
+#   1) 复制本文件为 app/android/key.properties（key.properties 已被 .gitignore 排除，绝不入库）
+#   2) 填入真实 keystore 路径与口令后，release 构建自动启用发布签名 + 严格完整性模式
+#
+# keytool 生成发布密钥库（keytool 随 JDK 提供）:
+#   keytool -genkey -v -keystore release.keystore -alias ciphershield \
+#     -keyalg RSA -keysize 4096 -validity 10000
+#   # 按提示设置 keystore 口令与密钥口令（建议各自使用独立强口令）
+#   # 首次生成后，把证书指纹登记到 tools/release-cert.sha256（发布门禁会做证书钉扎核对）：
+#   keytool -list -v -keystore release.keystore -alias ciphershield
+#
+# 保密要求:
+#   - storePassword / keyPassword 与 keystore 文件同等机密：
+#     不得提交仓库、不得写入文档 / 日志 / 截图 / CI 明文输出；
+#   - keystore + 口令必须离线备份：丢失后无法再为已安装用户发布同签名更新（只能卸载重装）；
+#   - 口令请用密码管理器生成强口令，禁止沿用本模板占位值；
+#   - CI 环境请通过密钥注入（如 GitHub Actions Secrets）生成本文件，不要把真实值写进仓库。
+#
+# 字段说明:
+#   storeFile      keystore 文件路径。相对路径以 app/android/app/（Gradle 模块目录）为基准，
+#                  也可写绝对路径；推荐放在 app/android/ 下并用 ../release.keystore 引用。
+#   storePassword  keystore 口令
+#   keyAlias       密钥别名（keytool -genkey 时指定，如 ciphershield）
+#   keyPassword    密钥口令
+# ============================================================================
+storeFile=../release.keystore
+storePassword=CHANGE_ME_STORE_PASSWORD
+keyAlias=ciphershield
+keyPassword=CHANGE_ME_KEY_PASSWORD

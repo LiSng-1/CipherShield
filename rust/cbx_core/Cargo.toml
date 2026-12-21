@@ -1,0 +1,33 @@
+[package]
+name = "cbx_core"
+version = "0.1.0"
+edition = "2021"
+description = "CipherShield native crypto core (CBOX/CBBX/vault.meta/session)"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/<owner>/CipherShield"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+aes-gcm = "0.10"
+argon2 = "0.5"
+hkdf = "0.12"
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"
+getrandom = "0.2"
+hex = "0.4"
+thiserror = "1"
+libc = "0.2"
+
+[dev-dependencies]
+proptest = "1"
+
+[profile.release]
+opt-level = 3
+# Thin LTO：跨 crate 内联/去虚化基本保留，链接并行化，构建时间远低于 fat LTO
+# （发布前如需极致体积/性能可临时改回 lto = true）。
+lto = "thin"
+strip = true

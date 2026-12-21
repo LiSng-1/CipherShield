@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 伪装预设：日历 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#3C8CE7" android:pathData="M22,18 h64 a10,10 0 0 1 10,10 v52 a10,10 0 0 1 -10,10 h-64 a10,10 0 0 1 -10,-10 v-52 a10,10 0 0 1 10,-10 z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M12,32 h84 v6 h-84 z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M34,12 h6 v12 h-6 z M68,12 h6 v12 h-6 z"/>
+    <path android:fillColor="#B3FFFFFF" android:pathData="M26,46 h12 v10 h-12 z M48,46 h12 v10 h-12 z M70,46 h12 v10 h-12 z M26,64 h12 v10 h-12 z M48,64 h12 v10 h-12 z M70,64 h12 v10 h-12 z"/>
+</vector>
