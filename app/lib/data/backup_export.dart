@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../bridge/saf_bridge.dart';
+import '../l10n/l10n.dart';
 import '../security/app_lock.dart';
 import 'export_service.dart';
 
@@ -119,7 +120,10 @@ Future<int> copyBackupToSink({
       // 清理失败不掩盖主错误。
     }
     if (error is BackupExportException) rethrow;
-    throw BackupExportException('导出失败：写入目标中断（未完成文件已清理）：$error');
+    throw BackupExportException(
+      gL10n?.data_backup_export_interrupted(error) ??
+          '导出失败：写入目标中断（未完成文件已清理）：$error',
+    );
   } finally {
     final RandomAccessFile? open = raf;
     if (open != null) {
@@ -153,7 +157,10 @@ Future<BackupExportResult?> exportBackupFile({
   void Function(int writtenBytes, int totalBytes)? onProgress,
 }) async {
   if (!await backup.exists()) {
-    throw const BackupExportException('导出失败：备份文件不存在（可能已被删除）');
+    throw BackupExportException(
+      gL10n?.data_backup_export_file_missing ??
+          '导出失败：备份文件不存在（可能已被删除）',
+    );
   }
   final String fileName = sanitizeExportFileName(
     suggestedFileName ?? backupExportFileName(DateTime.now()),
@@ -162,7 +169,10 @@ Future<BackupExportResult?> exportBackupFile({
   try {
     target = await pickTarget(fileName: fileName, mime: kBackupExportMime);
   } catch (error) {
-    throw BackupExportException('导出失败：无法打开系统保存位置选择器：$error');
+    throw BackupExportException(
+      gL10n?.data_backup_export_picker_failed(error) ??
+          '导出失败：无法打开系统保存位置选择器：$error',
+    );
   }
   if (target == null || target.isEmpty) {
     return null; // 用户取消：目标侧不会有任何文件。
@@ -175,7 +185,10 @@ Future<BackupExportResult?> exportBackupFile({
     try {
       sink = sinkFor(resolvedTarget);
     } catch (error) {
-      throw BackupExportException('导出失败：无法打开导出目标：$error');
+      throw BackupExportException(
+        gL10n?.data_backup_export_open_failed(error) ??
+            '导出失败：无法打开导出目标：$error',
+      );
     }
     final int written = await copyBackupToSink(
       backup: backup,

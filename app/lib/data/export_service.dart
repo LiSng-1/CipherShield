@@ -7,6 +7,7 @@ import 'package:image/image.dart' as img;
 
 import '../bridge/cbx_core.dart';
 import '../bridge/saf_bridge.dart';
+import '../l10n/l10n.dart';
 import 'models.dart';
 import '../security/security_log.dart';
 
@@ -247,11 +248,20 @@ Future<ExportOutcome> exportEntry({
       if (_isJpegName(entry.fileName)) {
         if (entry.plainSize > imageDecodeMaxBytes) {
           throw ExportException(
-            '图片过大（超过 ${imageDecodeMaxBytes ~/ (1024 * 1024)} MB），'
-            '无法在内存中安全剥离 EXIF。请关闭设置「导出时剥离 EXIF」后重试。',
+            gL10n?.data_export_exif_too_large(
+                  imageDecodeMaxBytes ~/ (1024 * 1024),
+                ) ??
+                '图片过大（超过 ${imageDecodeMaxBytes ~/ (1024 * 1024)} MB），'
+                    '无法在内存中安全剥离 EXIF。请关闭设置「导出时剥离 EXIF」后重试。',
           );
         }
-        onProgress?.call(const ExportProgress(0, 0, stage: '正在处理图片并剥离 EXIF…'));
+        onProgress?.call(
+          ExportProgress(
+            0,
+            0,
+            stage: gL10n?.data_export_exif_processing ?? '正在处理图片并剥离 EXIF…',
+          ),
+        );
         final Uint8List plain = core.decryptBytes(
           handle,
           File(cboxPath).readAsBytesSync(),
@@ -260,8 +270,9 @@ Future<ExportOutcome> exportEntry({
           () => _stripJpegExifAndBake(plain),
         );
         if (stripped == null) {
-          throw const ExportException(
-            '该 JPEG 图片无法解码，已取消导出（关闭「导出时剥离 EXIF」后可原样导出）。',
+          throw ExportException(
+            gL10n?.data_export_exif_undecodable ??
+                '该 JPEG 图片无法解码，已取消导出（关闭「导出时剥离 EXIF」后可原样导出）。',
           );
         }
         for (int off = 0; off < stripped.length; off += chunkSize) {
@@ -271,7 +282,11 @@ Future<ExportOutcome> exportEntry({
           await sink.write(Uint8List.sublistView(stripped, off, end));
           written += end - off;
           onProgress?.call(
-            ExportProgress(written, stripped.length, stage: '已剥离 EXIF，正在写入…'),
+            ExportProgress(
+              written,
+              stripped.length,
+              stage: gL10n?.data_export_exif_writing ?? '已剥离 EXIF，正在写入…',
+            ),
           );
         }
         await sink.close();
@@ -284,7 +299,9 @@ Future<ExportOutcome> exportEntry({
         );
         return ExportOutcome(bytesWritten: written, exifStripped: true);
       }
-      warning = '仅 JPEG 图片支持自动剥离 EXIF；当前图片按原格式导出。';
+      warning =
+          gL10n?.data_export_exif_non_jpeg_warning ??
+          '仅 JPEG 图片支持自动剥离 EXIF；当前图片按原格式导出。';
     }
 
     final ({int stream, int size}) dec = core.streamDecryptBegin(

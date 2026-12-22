@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../bridge/cbx_core.dart';
+import '../l10n/l10n.dart';
 import '../security/secure_erase.dart';
 import '../security/security_log.dart';
 import 'models.dart';
@@ -238,7 +239,8 @@ class LibraryController extends Notifier<LibraryState> {
   LibraryState _loadFailureState(Object error) => LibraryState(
     loaded: false,
     loadFailed: true,
-    error: '索引读取失败：$error',
+    error: gL10n?.data_index_load_failed(error) ??
+        '索引读取失败：$error',
   );
 
   LibraryState _loadSync(int handle) {
@@ -288,7 +290,9 @@ class LibraryController extends Notifier<LibraryState> {
   /// 不满足时直接抛 [StateError]（绝不静默 return 假装成功）。
   void _ensureWritable() {
     if (_handle == null) {
-      throw StateError('保险库未解锁：拒绝写入索引');
+      throw StateError(
+        gL10n?.data_index_write_locked ?? '保险库未解锁：拒绝写入索引',
+      );
     }
     if (state.loadFailed || state.error != null) {
       throw StateError(
@@ -296,7 +300,10 @@ class LibraryController extends Notifier<LibraryState> {
       );
     }
     if (!state.loaded) {
-      throw StateError('索引尚未加载完成：拒绝写入索引');
+      throw StateError(
+        gL10n?.data_index_write_not_loaded ??
+        '索引尚未加载完成：拒绝写入索引',
+      );
     }
   }
 
@@ -626,7 +633,9 @@ class LibraryController extends Notifier<LibraryState> {
     String name, {
     List<String> addEntryIds = const <String>[],
   }) async {
-    final String clean = name.trim().isEmpty ? '未命名相簿' : name.trim();
+    final String clean = name.trim().isEmpty
+        ? (gL10n?.data_album_unnamed ?? '未命名相簿')
+        : name.trim();
     final List<Album> albums = _sortedAlbums();
     final int nextOrder = albums.isEmpty ? 0 : albums.last.order + 1;
     final Album album = Album(id: _newAlbumId(), name: clean, order: nextOrder);

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +18,7 @@ import 'data/models.dart';
 import 'data/share_import.dart';
 import 'data/settings_provider.dart';
 import 'data/vault_controller.dart';
+import 'l10n/l10n.dart';
 import 'security/app_lock.dart';
 import 'security/privacy_signal.dart';
 import 'security/tamper_runtime.dart';
@@ -45,6 +47,19 @@ class StageNotifier extends Notifier<AppStage> {
 
 final NotifierProvider<StageNotifier, AppStage> stageProvider =
     NotifierProvider<StageNotifier, AppStage>(StageNotifier.new);
+
+/// 界面语言解析（docs/20 i18n）：
+/// - `localeCode` 非空（'zh'/'en'）→ 用户显式选择，返回对应 [Locale]；
+/// - `localeCode == ''` → 跟随系统，返回 null（MaterialApp 用系统 locale 解析）；
+/// - 例外：测试宿主（`FLUTTER_TEST` 环境变量）跟随系统时固定模板语言 zh，
+///   保证测试文案不随宿主系统区域设置漂移（显式选择的语言不受此影响）。
+Locale? _appLocale(String localeCode) {
+  if (localeCode.isNotEmpty) return Locale(localeCode);
+  if (Platform.environment.containsKey('FLUTTER_TEST')) {
+    return const Locale('zh');
+  }
+  return null;
+}
 
 class CipherShieldApp extends ConsumerStatefulWidget {
   const CipherShieldApp({super.key});
@@ -456,6 +471,12 @@ class _CipherShieldAppState extends ConsumerState<CipherShieldApp>
         navigatorKey: _navigatorKey,
         title: '密盾',
         debugShowCheckedModeBanner: false,
+        // 国际化（docs/20）：注册 gen-l10n delegate 与支持语言；delegate 列表
+        // 见 [appLocalizationsDelegates]（Material 内置文案固定英文的说明）；
+        // locale 见 [_appLocale]（''=跟随系统 → null）。
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: _appLocale(settings.localeCode),
         theme: buildLightTheme(),
         darkTheme: buildDarkTheme(),
         themeMode: cbxThemeMode(themeMode),
@@ -520,14 +541,29 @@ class _CipherShieldAppState extends ConsumerState<CipherShieldApp>
             ),
           );
         },
-        home: ValueListenableBuilder<int>(
-          valueListenable: DsColors.revision,
-          builder: (BuildContext _, int _, Widget? _) => AnimatedSwitcher(
-            duration: settings.reduceMotion
-                ? Duration.zero
-                : const Duration(milliseconds: 220),
-            child: KeyedSubtree(key: ValueKey(pageKey()), child: buildPage()),
-          ),
+        // home 一定位于 Localizations 之下：每帧同步全局本地化缓存 gL10n，
+        // 供无 context 的数据层用 `gL10n?.key ?? '中文原文'`（docs/20）。
+        home: Builder(
+          builder: (BuildContext context) {
+            gL10n =
+                Localizations.of<AppLocalizations>(
+                  context,
+                  AppLocalizations,
+                ) ??
+                gL10n;
+            return ValueListenableBuilder<int>(
+              valueListenable: DsColors.revision,
+              builder: (BuildContext _, int _, Widget? _) => AnimatedSwitcher(
+                duration: settings.reduceMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                child: KeyedSubtree(
+                  key: ValueKey(pageKey()),
+                  child: buildPage(),
+                ),
+              ),
+            );
+          },
         ),
         ),
       ),

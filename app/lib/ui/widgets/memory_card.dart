@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/library_controller.dart';
 import '../../data/mem_usage.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_card.dart';
 import '../pages/memory_detail_page.dart';
 import '../theme/ds_tokens.dart';
@@ -103,14 +104,17 @@ class _MemoryUsageCardState extends ConsumerState<MemoryUsageCard>
                 ),
               ),
               const SizedBox(width: DsSpace.sm),
-              const Expanded(
+              Expanded(
                 child: Text(
-                  '运行内存',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  l10n(context).memory_card_title,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
               IconButton(
-                tooltip: '重新测量运行内存',
+                tooltip: l10n(context).memory_refresh_tooltip,
                 visualDensity: VisualDensity.compact,
                 onPressed: _refresh,
                 icon: Icon(
@@ -152,7 +156,7 @@ class _MemoryUsageCardState extends ConsumerState<MemoryUsageCard>
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '应用当前占用',
+                  l10n(context).memory_usage_caption,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -174,19 +178,25 @@ class _MemoryUsageCardState extends ConsumerState<MemoryUsageCard>
               if (split) ...<Widget>[
                 _LegendDot(color: DsColors.primary),
                 Text(
-                  '私有 ${formatMemBytes(m?.privateBytes ?? 0)}',
+                  l10n(context).memory_legend_private(
+                    formatMemBytes(m?.privateBytes ?? 0),
+                  ),
                   style: _legendStyle,
                 ),
                 const SizedBox(width: DsSpace.md),
                 _LegendDot(color: DsColors.primary.withValues(alpha: 0.32)),
                 Text(
-                  '共享 ${formatMemBytes(m?.sharedBytes ?? 0)}',
+                  l10n(context).memory_legend_shared(
+                    formatMemBytes(m?.sharedBytes ?? 0),
+                  ),
                   style: _legendStyle,
                 ),
               ] else ...<Widget>[
                 _LegendDot(color: DsColors.primary),
                 Text(
-                  '应用 ${formatMemBytes(m?.rssBytes ?? 0)}',
+                  l10n(context).memory_legend_app(
+                    formatMemBytes(m?.rssBytes ?? 0),
+                  ),
                   style: _legendStyle,
                 ),
               ],

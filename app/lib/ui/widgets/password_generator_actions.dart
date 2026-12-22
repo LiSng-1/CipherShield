@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/l10n.dart';
 import '../theme/ds_tokens.dart';
 
 /// 生成器操作区（SetupPage / ChangePasswordSheet 共用）：
@@ -51,7 +52,11 @@ class PasswordGeneratorActions extends StatelessWidget {
             ),
             onPressed: enabled ? onGenerate : null,
             icon: const Icon(Icons.auto_awesome_rounded, size: 18),
-            label: Text(hasGenerated ? '重新生成' : '生成强密码'),
+            label: Text(
+              hasGenerated
+                  ? l10n(context).password_regenerate
+                  : l10n(context).password_generate,
+            ),
           ),
           if (hasGenerated)
             TextButton.icon(
@@ -62,7 +67,7 @@ class PasswordGeneratorActions extends StatelessWidget {
               ),
               onPressed: enabled ? onCopy : null,
               icon: const Icon(Icons.copy_rounded, size: 18),
-              label: const Text('复制密码'),
+              label: Text(l10n(context).password_copy),
             ),
           if (currentNotice != null)
             Padding(

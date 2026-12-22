@@ -12,6 +12,7 @@ import '../../data/media_actions.dart';
 import '../../data/models.dart';
 import '../../data/settings_provider.dart';
 import '../../security/app_lock.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_button.dart';
 import '../ds/ds_misc.dart';
 import '../theme/ds_tokens.dart';
@@ -87,16 +88,16 @@ Future<void> exportEntryWithUi(
   final int? handle = lib.currentHandle;
   final String? dir = lib.vaultDir;
   if (handle == null || dir == null) {
-    _toast(context, '保险箱未解锁');
+    _toast(context, l10n(context).home_snack_locked);
     return;
   }
   final bool strip = ref.read(settingsProvider).stripExifOnExport;
   // 生物识别会话内二次确认（设备支持时）；取消/失败不导出。等待用户确认期间
   // 不持有自动锁闸门。
   if (!await BiometricBridge.instance.confirmSensitive(
-    '确认导出「${entry.fileName}」？',
+    l10n(context).backup_biometric_confirm(entry.fileName),
   )) {
-    if (context.mounted) _toast(context, '已取消导出');
+    if (context.mounted) _toast(context, l10n(context).backup_export_cancelled);
     return;
   }
   if (!context.mounted) return;
@@ -107,7 +108,7 @@ Future<void> exportEntryWithUi(
     exportMimeFor(fileName),
   );
   if (sink == null) {
-    if (context.mounted) _toast(context, '已取消导出');
+    if (context.mounted) _toast(context, l10n(context).backup_export_cancelled);
     return;
   }
   if (!context.mounted) {
@@ -181,7 +182,11 @@ class _ExportProgressSheetState extends State<ExportProgressSheet> {
       if (mounted) setState(() => _outcome = out);
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e is ExportException ? e.message : '导出失败：$e');
+        setState(() {
+          _error = e is ExportException
+              ? e.message
+              : l10n(context).data_export_partial_failed(e);
+        });
       }
     }
   }
@@ -216,10 +221,10 @@ class _ExportProgressSheetState extends State<ExportProgressSheet> {
         color: DsColors.primary,
       ),
       const SizedBox(height: DsSpace.md),
-      const Text(
-        '正在导出',
+      Text(
+        l10n(context).backup_progress_title_exporting,
         textAlign: TextAlign.center,
-        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
       ),
       const SizedBox(height: DsSpace.xs),
       Text(
@@ -238,14 +243,17 @@ class _ExportProgressSheetState extends State<ExportProgressSheet> {
       Text(
         p?.stage ??
             (p == null
-                ? '准备导出…'
-                : '已导出 ${_fmtBytes(p.writtenBytes)} / ${_fmtBytes(p.totalBytes)}'),
+                ? l10n(context).backup_status_preparing
+                : l10n(context).backup_progress_bytes(
+                    _fmtBytes(p.writtenBytes),
+                    _fmtBytes(p.totalBytes),
+                  )),
         textAlign: TextAlign.center,
         style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
       ),
       const SizedBox(height: DsSpace.sm),
       Text(
-        '正在流式解密到目标位置，请勿锁屏或退出。',
+        l10n(context).backup_progress_hint,
         textAlign: TextAlign.center,
         style: TextStyle(fontSize: 11.5, color: DsColors.textTertiary),
       ),
@@ -258,10 +266,10 @@ class _ExportProgressSheetState extends State<ExportProgressSheet> {
       return <Widget>[
         Icon(Icons.error_outline_rounded, size: 44, color: DsColors.danger),
         const SizedBox(height: DsSpace.md),
-        const Text(
-          '导出失败',
+        Text(
+          l10n(context).backup_title_failed,
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: DsSpace.sm),
         Text(
@@ -274,21 +282,27 @@ class _ExportProgressSheetState extends State<ExportProgressSheet> {
           ),
         ),
         const SizedBox(height: DsSpace.xl),
-        DsButton(label: '关闭', onPressed: () => Navigator.of(context).pop()),
+        DsButton(
+          label: l10n(context).common_close,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
       ];
     }
     return <Widget>[
       Icon(Icons.check_circle_rounded, size: 48, color: DsColors.success),
       const SizedBox(height: DsSpace.md),
-      const Text(
-        '导出完成',
+      Text(
+        l10n(context).backup_title_done,
         textAlign: TextAlign.center,
-        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
       ),
       const SizedBox(height: DsSpace.sm),
       Text(
-        '${widget.fileName}\n共 ${_fmtBytes(out.bytesWritten)}'
-        '${out.exifStripped ? ' · 已剥离 EXIF' : ''}',
+        l10n(context).backup_result_summary(
+          out.exifStripped ? 'true' : 'false',
+          widget.fileName,
+          _fmtBytes(out.bytesWritten),
+        ),
         textAlign: TextAlign.center,
         style: TextStyle(
           fontSize: 13.5,
@@ -306,12 +320,15 @@ class _ExportProgressSheetState extends State<ExportProgressSheet> {
       ],
       const SizedBox(height: DsSpace.sm),
       Text(
-        '导出的文件是解密后的明文，请妥善保管。',
+        l10n(context).backup_result_plain_warning,
         textAlign: TextAlign.center,
         style: TextStyle(fontSize: 11.5, color: DsColors.textTertiary),
       ),
       const SizedBox(height: DsSpace.xl),
-      DsButton(label: '完成', onPressed: () => Navigator.of(context).pop()),
+      DsButton(
+        label: l10n(context).common_done,
+        onPressed: () => Navigator.of(context).pop(),
+      ),
     ];
   }
 }

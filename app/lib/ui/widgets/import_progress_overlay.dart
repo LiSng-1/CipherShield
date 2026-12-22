@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/import_progress.dart';
+import '../../l10n/l10n.dart';
 import '../theme/ds_tokens.dart';
 
 /// 全屏模态导入进度：遮住底部导航和导入按钮，避免批量导入期间重复触发。
@@ -53,9 +54,14 @@ class ImportProgressOverlay extends StatelessWidget {
               ),
               child: Semantics(
                 liveRegion: true,
-                label:
-                    '${progress.title}，已完成 ${progress.completed} / ${progress.total}'
-                    '${name.isNotEmpty ? '，当前 $name' : ''}',
+                label: name.isNotEmpty
+                    ? '${l10n(context).home_import_progress_a11y_status(progress.completed, progress.title, progress.total)}'
+                          '${l10n(context).home_import_progress_a11y_current(name)}'
+                    : l10n(context).home_import_progress_a11y_status(
+                        progress.completed,
+                        progress.title,
+                        progress.total,
+                      ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
@@ -93,8 +99,11 @@ class ImportProgressOverlay extends StatelessWidget {
                     const SizedBox(height: DsSpace.sm),
                     Text(
                       progress.total > 0
-                          ? '已完成 ${progress.completed} / ${progress.total} 个文件'
-                          : '正在读取文件列表…',
+                          ? l10n(context).home_import_progress_count(
+                              progress.completed,
+                              progress.total,
+                            )
+                          : l10n(context).home_import_reading_list,
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 14,
@@ -119,9 +128,16 @@ class ImportProgressOverlay extends StatelessWidget {
                         progress.currentBytesTotal > 0) ...<Widget>[
                       const SizedBox(height: DsSpace.xs),
                       Text(
-                        '${_fmtBytes(progress.currentBytesDone)} / '
-                        '${_fmtBytes(progress.currentBytesTotal)}'
-                        '${byteFraction != null ? ' · ${(byteFraction * 100).floor()}%' : ''}',
+                        byteFraction != null
+                            ? l10n(context).import_bytes_progress_pct(
+                                _fmtBytes(progress.currentBytesDone),
+                                '${(byteFraction * 100).floor()}',
+                                _fmtBytes(progress.currentBytesTotal),
+                              )
+                            : l10n(context).import_bytes_progress(
+                                _fmtBytes(progress.currentBytesDone),
+                                _fmtBytes(progress.currentBytesTotal),
+                              ),
                         style: TextStyle(
                           fontSize: 12,
                           color: DsColors.textSecondary,
@@ -139,7 +155,7 @@ class ImportProgressOverlay extends StatelessWidget {
                     ),
                     const SizedBox(height: DsSpace.md),
                     Text(
-                      '文件会逐个加密入库，请保持应用在前台；写入完成后会自动显示结果。',
+                      l10n(context).home_import_keep_foreground,
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 12,

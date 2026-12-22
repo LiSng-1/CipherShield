@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
 import '../../data/vault_controller.dart';
+import '../../l10n/l10n.dart';
 import '../../security/ime_guard.dart';
 import '../../security/password_policy.dart';
 import '../ds/ds_button.dart';
@@ -52,7 +53,10 @@ class _RecoveryPageState extends ConsumerState<RecoveryPage> {
       _ctrl.text.replaceAll(RegExp(r'[^0-9a-fA-F]'), '').length == 64;
 
   MasterPasswordAssessment get _assessment =>
-      assessMasterPassword(_newPw.text, label: '新密码');
+      assessMasterPassword(
+        _newPw.text,
+        label: l10n(context).security_label_new_password,
+      );
 
   bool get _newReady => _newPw.text.isNotEmpty && _assessment.policy.accepted;
 
@@ -96,8 +100,8 @@ class _RecoveryPageState extends ConsumerState<RecoveryPage> {
       _error =
           s.lastError ??
           (outcome == RecoveryResetOutcome.invalidRecoveryKey
-              ? '恢复密钥无效'
-              : '重置失败，请重试');
+              ? l10n(context).recovery_error_invalid_key
+              : l10n(context).recovery_error_reset_failed);
       if (outcome == RecoveryResetOutcome.hardwareUnavailable) {
         _hardwareFailed = true;
       }
@@ -122,7 +126,9 @@ class _RecoveryPageState extends ConsumerState<RecoveryPage> {
       ref.read(stageProvider.notifier).go(AppStage.shell);
     } else {
       setState(
-        () => _error = ref.read(vaultControllerProvider).lastError ?? '恢复密钥无效',
+        () => _error =
+            ref.read(vaultControllerProvider).lastError ??
+                l10n(context).recovery_error_invalid_key,
       );
     }
   }
@@ -155,9 +161,12 @@ class _RecoveryPageState extends ConsumerState<RecoveryPage> {
                         ref.read(stageProvider.notifier).go(AppStage.lock),
                     icon: const Icon(Icons.arrow_back_rounded),
                   ),
-                  const Text(
-                    '恢复密钥恢复',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                  Text(
+                    l10n(context).recovery_page_title,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ],
               ),
@@ -174,7 +183,7 @@ class _RecoveryPageState extends ConsumerState<RecoveryPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '输入 64 位恢复密钥（8 组 × 8 位十六进制），可忽略横线与大小写。',
+                      l10n(context).recovery_key_input_desc,
                       style: TextStyle(
                         fontSize: 13,
                         color: DsColors.textSecondary,
@@ -194,17 +203,16 @@ class _RecoveryPageState extends ConsumerState<RecoveryPage> {
                       ),
                     ),
                     const SizedBox(height: DsSpace.xl),
-                    const Text(
-                      '设置新主密码',
-                      style: TextStyle(
+                    Text(
+                      l10n(context).recovery_new_password_title,
+                      style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(height: DsSpace.xs),
                     Text(
-                      '恢复后需设置新主密码并重新绑定本机硬件密钥；旧主密码随即失效。'
-                      '已加密的数据不会被改写。',
+                      l10n(context).recovery_new_password_desc,
                       style: TextStyle(
                         fontSize: 12.5,
                         color: DsColors.textSecondary,
@@ -216,8 +224,9 @@ class _RecoveryPageState extends ConsumerState<RecoveryPage> {
                       child: SecretField(
                         key: const ValueKey('secret.recovery.new'),
                         controller: _newPw,
-                        hint:
-                            '新主密码（至少 $kMinMasterPasswordLength 位，避免常见口令和简单模式）',
+                        hint: l10n(context).recovery_new_password_hint(
+                          kMinMasterPasswordLength,
+                        ),
                         onChanged: (_) => _onChanged(),
                       ),
                     ),
@@ -250,7 +259,7 @@ class _RecoveryPageState extends ConsumerState<RecoveryPage> {
                       child: SecretField(
                         key: const ValueKey('secret.recovery.new2'),
                         controller: _newPw2,
-                        hint: '再次输入新主密码',
+                        hint: l10n(context).recovery_confirm_password_hint,
                         textInputAction: TextInputAction.done,
                         onChanged: (_) => _onChanged(),
                       ),
@@ -261,7 +270,7 @@ class _RecoveryPageState extends ConsumerState<RecoveryPage> {
                         child: Padding(
                           padding: const EdgeInsets.only(top: DsSpace.sm),
                           child: Text(
-                            '两次输入的新主密码不一致',
+                            l10n(context).recovery_mismatch_error,
                             key: const ValueKey('recovery.match.error'),
                             softWrap: true,
                             style: TextStyle(
@@ -275,8 +284,7 @@ class _RecoveryPageState extends ConsumerState<RecoveryPage> {
                       ),
                     const SizedBox(height: DsSpace.md),
                     Text(
-                      '恢复密钥只用于重建保险箱访问权，不会修改已加密的数据；'
-                      '换机或本机硬件密钥丢失后，请在此重置主密码并重新绑定本机。',
+                      l10n(context).recovery_footer_note,
                       style: TextStyle(
                         fontSize: 12.5,
                         color: DsColors.textTertiary,
@@ -303,8 +311,7 @@ class _RecoveryPageState extends ConsumerState<RecoveryPage> {
                     if (showOnlyRecovery) ...[
                       const SizedBox(height: DsSpace.md),
                       Text(
-                        '下次解锁仍需恢复密钥；硬件恢复后请回此页重置主密码并重新绑定本机。'
-                        '当前可先仅恢复访问以导出数据。',
+                        l10n(context).recovery_only_hint,
                         key: const ValueKey('recovery.only.hint'),
                         softWrap: true,
                         style: TextStyle(
@@ -331,7 +338,7 @@ class _RecoveryPageState extends ConsumerState<RecoveryPage> {
                   if (showOnlyRecovery) ...[
                     DsButton(
                       key: const ValueKey('recovery.only'),
-                      label: '仅恢复访问（不重置主密码）',
+                      label: l10n(context).recovery_only_button,
                       tone: DsButtonTone.tonal,
                       loading: _onlyBusy,
                       onPressed: _recoveryReady && !_anyBusy
@@ -342,7 +349,7 @@ class _RecoveryPageState extends ConsumerState<RecoveryPage> {
                   ],
                   DsButton(
                     key: const ValueKey('recovery.reset'),
-                    label: '验证并重置主密码',
+                    label: l10n(context).recovery_reset_button,
                     loading: _busy,
                     onPressed: _canReset ? _recover : null,
                   ),

@@ -7,6 +7,7 @@ import '../../data/library_controller.dart';
 import '../../data/models.dart';
 import '../../data/settings_provider.dart';
 import '../../data/smart_albums.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_button.dart';
 import '../ds/ds_card.dart';
 import '../ds/ds_list_tile.dart';
@@ -42,7 +43,11 @@ class _AlbumOverviewPageState extends ConsumerState<AlbumOverviewPage> {
     if (album == null || !mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('已创建相簿「${album.name}」')));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(l10n(context).album_created_snack(album.name)),
+        ),
+      );
   }
 
   Future<void> _albumMenu(Album album) async {
@@ -69,7 +74,7 @@ class _AlbumOverviewPageState extends ConsumerState<AlbumOverviewPage> {
                 DsSpace.sm,
               ),
               child: Text(
-                '${album.name} · $count 项',
+                l10n(ctx).album_menu_summary(count, album.name),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -81,7 +86,7 @@ class _AlbumOverviewPageState extends ConsumerState<AlbumOverviewPage> {
             ),
             DsListTile(
               icon: Icons.edit_outlined,
-              title: '重命名',
+              title: l10n(ctx).album_rename,
               showChevron: false,
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -90,7 +95,7 @@ class _AlbumOverviewPageState extends ConsumerState<AlbumOverviewPage> {
             ),
             DsListTile(
               icon: Icons.arrow_upward_rounded,
-              title: '上移',
+              title: l10n(ctx).album_move_up,
               showChevron: false,
               onTap: idx <= 0
                   ? null
@@ -101,7 +106,7 @@ class _AlbumOverviewPageState extends ConsumerState<AlbumOverviewPage> {
             ),
             DsListTile(
               icon: Icons.arrow_downward_rounded,
-              title: '下移',
+              title: l10n(ctx).album_move_down,
               showChevron: false,
               onTap: idx < 0 || idx >= sorted.length - 1
                   ? null
@@ -112,8 +117,8 @@ class _AlbumOverviewPageState extends ConsumerState<AlbumOverviewPage> {
             ),
             DsListTile(
               icon: Icons.delete_outline_rounded,
-              title: '删除相簿',
-              subtitle: '只解除关联，不删除内容',
+              title: l10n(ctx).album_delete,
+              subtitle: l10n(ctx).album_delete_subtitle,
               iconColor: DsColors.danger,
               iconBg: DsColors.dangerSoft,
               showChevron: false,
@@ -150,13 +155,13 @@ class _AlbumOverviewPageState extends ConsumerState<AlbumOverviewPage> {
       appBar: AppBar(
         backgroundColor: DsColors.bg,
         surfaceTintColor: Colors.transparent,
-        title: const Text(
-          '相簿',
+        title: Text(
+          l10n(context).album_title,
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
         ),
         actions: [
           IconButton(
-            tooltip: '新建相簿',
+            tooltip: l10n(context).album_create,
             onPressed: _createAlbum,
             icon: const Icon(Icons.add_rounded),
           ),
@@ -173,7 +178,7 @@ class _AlbumOverviewPageState extends ConsumerState<AlbumOverviewPage> {
           Padding(
             padding: EdgeInsets.symmetric(horizontal: DsSpace.xs),
             child: Text(
-              '智能相簿',
+              l10n(context).album_smart_section,
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
@@ -219,7 +224,7 @@ class _AlbumOverviewPageState extends ConsumerState<AlbumOverviewPage> {
             child: Row(
               children: [
                 Text(
-                  '我的相簿',
+                  l10n(context).album_my_section,
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -229,7 +234,7 @@ class _AlbumOverviewPageState extends ConsumerState<AlbumOverviewPage> {
                 const Spacer(),
                 if (albums.isNotEmpty)
                   Text(
-                    '长按卡片可排序 / 重命名 / 删除',
+                    l10n(context).album_longpress_hint,
                     style: TextStyle(
                       fontSize: 11.5,
                       color: DsColors.textTertiary,
@@ -242,10 +247,10 @@ class _AlbumOverviewPageState extends ConsumerState<AlbumOverviewPage> {
           if (albums.isEmpty)
             DsEmptyState(
               icon: Icons.photo_album_outlined,
-              title: '还没有相簿',
-              message: '新建相簿后可把图片、视频加入其中；也可以先用上方智能相簿即时浏览。',
+              title: l10n(context).album_empty_title,
+              message: l10n(context).album_empty_message,
               action: DsButton(
-                label: '新建相簿',
+                label: l10n(context).album_create,
                 icon: Icons.add_rounded,
                 expand: false,
                 onPressed: _createAlbum,
@@ -283,6 +288,16 @@ class _AlbumOverviewPageState extends ConsumerState<AlbumOverviewPage> {
     );
   }
 }
+
+/// 智能相簿显示名：data 层 label 常量不参与 UI 渲染，由 UI 按 kind 取
+/// data-io 分片的 data_smart_album_* key（data 层无 context，见 docs/20 §5）。
+String _smartAlbumLabel(BuildContext context, SmartAlbumKind kind) =>
+    switch (kind) {
+      SmartAlbumKind.recent30 => l10n(context).data_smart_album_recent30,
+      SmartAlbumKind.screenshots => l10n(context).data_smart_album_screenshots,
+      SmartAlbumKind.camera => l10n(context).data_smart_album_camera,
+      SmartAlbumKind.downloads => l10n(context).data_smart_album_downloads,
+    };
 
 class _SmartInfo {
   const _SmartInfo(this.album, this.entries);
@@ -363,7 +378,7 @@ class _SmartCard extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    album.label,
+                    _smartAlbumLabel(context, album.kind),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -375,7 +390,7 @@ class _SmartCard extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    '$count 项',
+                    l10n(context).album_item_count(count),
                     style: TextStyle(
                       fontSize: 11,
                       color: coverThumb != null
@@ -480,7 +495,7 @@ class _AlbumCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '$count 项',
+                    l10n(context).album_item_count(count),
                     style: TextStyle(
                       fontSize: 12,
                       color: DsColors.textSecondary,

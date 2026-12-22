@@ -2,6 +2,7 @@ import '../bridge/security_posture_bridge.dart';
 import '../data/app_settings.dart';
 import '../data/file_security_audit.dart';
 import '../data/vault_controller.dart';
+import '../l10n/l10n.dart';
 
 enum SecurityItemStatus { good, warn, bad, info }
 
@@ -85,47 +86,72 @@ SecurityScoreResult computeSecurityScore({
   required DevicePosture posture,
   required FileSecurityAudit file,
 }) {
+  final AppLocalizations? l = gL10n;
   final List<SecurityScoreItem> device = <SecurityScoreItem>[
     _boolItem(
       id: 'device.lock',
-      title: '安全锁屏',
+      title: l?.security_score_item_lock_title ?? '安全锁屏',
       ok: posture.available && posture.deviceSecure,
       max: 12,
-      okDetail: '已设置 PIN / 图案 / 密码 / 生物识别锁屏',
-      badDetail: posture.available ? '未设置安全锁屏，设备丢失后可直接访问' : '系统接口不可读取',
-      suggestion: '设置安全锁屏（PIN / 图案 / 密码 / 生物识别）',
+      okDetail:
+          l?.security_score_item_lock_ok ??
+          '已设置 PIN / 图案 / 密码 / 生物识别锁屏',
+      badDetail: posture.available
+          ? (l?.security_score_item_lock_bad ??
+                '未设置安全锁屏，设备丢失后可直接访问')
+          : (l?.security_score_unreadable ?? '系统接口不可读取'),
+      suggestion:
+          l?.security_score_item_lock_suggestion ??
+          '设置安全锁屏（PIN / 图案 / 密码 / 生物识别）',
       unavailable: !posture.available,
     ),
     _boolItem(
       id: 'device.encryption',
-      title: '存储加密',
+      title: l?.security_score_item_encryption_title ?? '存储加密',
       ok: posture.available && posture.storageEncrypted,
       max: 8,
-      okDetail: '系统报告存储已加密（FBE/FDE）',
-      badDetail: posture.available ? '系统未报告存储已加密' : '系统接口不可读取',
-      suggestion: '确认系统存储加密已启用',
+      okDetail:
+          l?.security_score_item_encryption_ok ??
+          '系统报告存储已加密（FBE/FDE）',
+      badDetail: posture.available
+          ? (l?.security_score_item_encryption_bad ?? '系统未报告存储已加密')
+          : (l?.security_score_unreadable ?? '系统接口不可读取'),
+      suggestion:
+          l?.security_score_item_encryption_suggestion ??
+          '确认系统存储加密已启用',
       unavailable: !posture.available,
     ),
     _boolItem(
       id: 'device.adb',
-      title: 'USB 调试',
+      title: l?.security_score_item_adb_title ?? 'USB 调试',
       ok: posture.available && !posture.adbEnabled,
       max: 6,
-      okDetail: 'ADB 调试已关闭',
-      badDetail: posture.available ? 'ADB 调试已开启，连接电脑可获得高权限' : '系统接口不可读取',
-      suggestion: '不使用调试时关闭开发者选项中的 USB 调试',
+      okDetail: l?.security_score_item_adb_ok ?? 'ADB 调试已关闭',
+      badDetail: posture.available
+          ? (l?.security_score_item_adb_bad ??
+                'ADB 调试已开启，连接电脑可获得高权限')
+          : (l?.security_score_unreadable ?? '系统接口不可读取'),
+      suggestion:
+          l?.security_score_item_adb_suggestion ??
+          '不使用调试时关闭开发者选项中的 USB 调试',
       unavailable: !posture.available,
     ),
     _boolItem(
       id: 'device.devOptions',
-      title: '开发者选项',
+      title: l?.security_score_item_dev_options_title ?? '开发者选项',
       ok: posture.available && !posture.developerOptionsEnabled,
       max: 4,
-      okDetail: '开发者选项已关闭',
+      okDetail:
+          l?.security_score_item_dev_options_ok ?? '开发者选项已关闭',
       badDetail: posture.available
-          ? (posture.developerOptionsEnabled ? '开发者选项已开启（保留 2 分）' : '系统接口不可读取')
-          : '系统接口不可读取',
-      suggestion: '日常使用建议关闭开发者选项',
+          ? (posture.developerOptionsEnabled
+                ? (l?.security_score_item_dev_options_bad ??
+                      '开发者选项已开启（保留 2 分）')
+                : (l?.security_score_unreadable ?? '系统接口不可读取'))
+          : (l?.security_score_unreadable ?? '系统接口不可读取'),
+      suggestion:
+          l?.security_score_item_dev_options_suggestion ??
+          '日常使用建议关闭开发者选项',
       unavailable: !posture.available,
       partialOnBad: posture.available && posture.developerOptionsEnabled
           ? 2
@@ -133,14 +159,19 @@ SecurityScoreResult computeSecurityScore({
     ),
     _boolItem(
       id: 'device.root',
-      title: 'Root 迹象检测',
+      title: l?.security_score_item_root_title ?? 'Root 迹象检测',
       ok: posture.available && !posture.rootSuspected,
       max: 10,
-      okDetail: '未发现 su 路径或 test-keys 迹象（best-effort）',
+      okDetail:
+          l?.security_score_item_root_ok ??
+          '未发现 su 路径或 test-keys 迹象（best-effort）',
       badDetail: posture.available
-          ? '检测到 root 迹象（su 文件或 test-keys）；密盾不阻断使用，但风险上升'
-          : '系统接口不可读取',
-      suggestion: 'Root 设备请确认来源可信，并注意 Keystore 可能被绕过的风险',
+          ? (l?.security_score_item_root_bad ??
+                '检测到 root 迹象（su 文件或 test-keys）；密盾不阻断使用，但风险上升')
+          : (l?.security_score_unreadable ?? '系统接口不可读取'),
+      suggestion:
+          l?.security_score_item_root_suggestion ??
+          'Root 设备请确认来源可信，并注意 Keystore 可能被绕过的风险',
       unavailable: !posture.available,
     ),
   ];
@@ -149,40 +180,60 @@ SecurityScoreResult computeSecurityScore({
   String autoLockDetail;
   if (settings.autoLockSeconds <= 15) {
     autoLockScore = 6;
-    autoLockDetail = '${settings.autoLockSeconds} 秒自动锁定';
+    autoLockDetail =
+        l?.security_score_item_auto_lock_detail(settings.autoLockSeconds) ??
+        '${settings.autoLockSeconds} 秒自动锁定';
   } else if (settings.autoLockSeconds <= 30) {
     autoLockScore = 5;
-    autoLockDetail = '${settings.autoLockSeconds} 秒自动锁定';
+    autoLockDetail =
+        l?.security_score_item_auto_lock_detail(settings.autoLockSeconds) ??
+        '${settings.autoLockSeconds} 秒自动锁定';
   } else if (settings.autoLockSeconds <= 60) {
     autoLockScore = 3;
-    autoLockDetail = '${settings.autoLockSeconds} 秒自动锁定';
+    autoLockDetail =
+        l?.security_score_item_auto_lock_detail(settings.autoLockSeconds) ??
+        '${settings.autoLockSeconds} 秒自动锁定';
   } else {
     autoLockScore = 1;
-    autoLockDetail = '${settings.autoLockSeconds} 秒自动锁定（偏长）';
+    autoLockDetail =
+        l?.security_score_item_auto_lock_detail_long(
+          settings.autoLockSeconds,
+        ) ??
+        '${settings.autoLockSeconds} 秒自动锁定（偏长）';
   }
 
   final List<SecurityScoreItem> app = <SecurityScoreItem>[
     _boolItem(
       id: 'app.screenshot',
-      title: '截屏保护',
+      title: l?.security_score_item_screenshot_title ?? '截屏保护',
       ok: settings.screenshotProtection,
       max: 6,
-      okDetail: '已开启 FLAG_SECURE / 敏感界面遮罩',
-      badDetail: '已关闭：最近任务/截屏可能暴露内容',
-      suggestion: '开启「截屏保护」',
+      okDetail:
+          l?.security_score_item_screenshot_ok ??
+          '已开启 FLAG_SECURE / 敏感界面遮罩',
+      badDetail:
+          l?.security_score_item_screenshot_bad ??
+          '已关闭：最近任务/截屏可能暴露内容',
+      suggestion: l?.security_score_item_screenshot_suggestion ?? '开启「截屏保护」',
     ),
     _boolItem(
       id: 'app.proximity',
-      title: '接近感应防护',
+      title: l?.security_proximity_title ?? '接近感应防护',
       ok: settings.proximityGuardEnabled,
       max: 4,
-      okDetail: '已开启：检测到遮挡时隐藏内容',
-      badDetail: '已关闭：旁人靠近时不会自动隐藏',
-      suggestion: '开启「接近感应防护」',
+      okDetail:
+          l?.security_score_item_proximity_ok ??
+          '已开启：检测到遮挡时隐藏内容',
+      badDetail:
+          l?.security_score_item_proximity_bad ??
+          '已关闭：旁人靠近时不会自动隐藏',
+      suggestion:
+          l?.security_score_item_proximity_suggestion ??
+          '开启「接近感应防护」',
     ),
     SecurityScoreItem(
       id: 'app.autoLock',
-      title: '自动锁定时间',
+      title: l?.security_score_item_auto_lock_title ?? '自动锁定时间',
       detail: autoLockDetail,
       earned: autoLockScore,
       max: 6,
@@ -191,52 +242,83 @@ SecurityScoreResult computeSecurityScore({
           : autoLockScore >= 3
           ? SecurityItemStatus.warn
           : SecurityItemStatus.bad,
-      suggestion: autoLockScore >= 5 ? null : '把自动锁定调到 30 秒以内（推荐 15 秒）',
+      suggestion: autoLockScore >= 5
+          ? null
+          : (l?.security_score_item_auto_lock_suggestion ??
+                '把自动锁定调到 30 秒以内（推荐 15 秒）'),
     ),
     _boolItem(
       id: 'app.instantLock',
-      title: '切后台立即锁定',
+      title: l?.security_instant_lock_title ?? '切后台立即锁定',
       ok: settings.instantLockOnBackground,
       max: 4,
-      okDetail: '已开启：离开 App 立即要求解锁',
-      badDetail: '未开启：按自动锁定时间等待',
-      suggestion: '开启「切后台立即锁定」',
+      okDetail:
+          l?.security_score_item_instant_lock_ok ??
+          '已开启：离开 App 立即要求解锁',
+      badDetail:
+          l?.security_score_item_instant_lock_bad ??
+          '未开启：按自动锁定时间等待',
+      suggestion:
+          l?.security_score_item_instant_lock_suggestion ??
+          '开启「切后台立即锁定」',
     ),
     _boolItem(
       id: 'app.blur',
-      title: '模糊预览',
+      title: l?.security_score_item_blur_title ?? '模糊预览',
       ok: settings.blurPreviews,
       max: 4,
-      okDetail: '已开启：缩略图/查看器/通知遮罩模糊',
-      badDetail: '未开启：缩略图直接可辨认',
-      suggestion: '开启「模糊预览」',
+      okDetail:
+          l?.security_score_item_blur_ok ??
+          '已开启：缩略图/查看器/通知遮罩模糊',
+      badDetail:
+          l?.security_score_item_blur_bad ??
+          '未开启：缩略图直接可辨认',
+      suggestion: l?.security_score_item_blur_suggestion ?? '开启「模糊预览」',
     ),
     _boolItem(
       id: 'app.ime',
-      title: '自动切换系统输入法',
+      title: l?.security_ime_switch_title ?? '自动切换系统输入法',
       ok: settings.imeAutoSwitch,
       max: 2,
-      okDetail: '已开启：密码输入时优先系统输入法（best-effort）',
-      badDetail: '已关闭：第三方输入法可能记录密码',
-      suggestion: '开启「自动切换系统输入法」',
+      okDetail:
+          l?.security_score_item_ime_ok ??
+          '已开启：密码输入时优先系统输入法（best-effort）',
+      badDetail:
+          l?.security_score_item_ime_bad ??
+          '已关闭：第三方输入法可能记录密码',
+      suggestion:
+          l?.security_score_item_ime_suggestion ??
+          '开启「自动切换系统输入法」',
     ),
     _boolItem(
       id: 'app.exif',
-      title: '导出剥离 EXIF',
+      title: l?.security_score_item_exif_title ?? '导出剥离 EXIF',
       ok: settings.stripExifOnExport,
       max: 2,
-      okDetail: '已开启：可解码 JPEG 导出时去除 EXIF/定位',
-      badDetail: '已关闭：导出图片可能保留拍摄位置',
-      suggestion: '开启「导出时剥离 EXIF」',
+      okDetail:
+          l?.security_score_item_exif_ok ??
+          '已开启：可解码 JPEG 导出时去除 EXIF/定位',
+      badDetail:
+          l?.security_score_item_exif_bad ??
+          '已关闭：导出图片可能保留拍摄位置',
+      suggestion:
+          l?.security_score_item_exif_suggestion ??
+          '开启「导出时剥离 EXIF」',
     ),
     _boolItem(
       id: 'app.duress',
-      title: '胁迫密码',
+      title: l?.security_duress_title ?? '胁迫密码',
       ok: vault.hasDuressPassword,
       max: 2,
-      okDetail: '已设置：可用胁迫密码进入独立诱饵库',
-      badDetail: '未设置：被胁迫时没有诱饵入口',
-      suggestion: '如场景需要，设置胁迫密码（会创建独立诱饵库）',
+      okDetail:
+          l?.security_score_item_duress_ok ??
+          '已设置：可用胁迫密码进入独立诱饵库',
+      badDetail:
+          l?.security_score_item_duress_bad ??
+          '未设置：被胁迫时没有诱饵入口',
+      suggestion:
+          l?.security_score_item_duress_suggestion ??
+          '如场景需要，设置胁迫密码（会创建独立诱饵库）',
     ),
   ];
 
@@ -264,30 +346,49 @@ SecurityScoreResult computeSecurityScore({
   String backupDetail;
   if (file.backupAgeDays < 0) {
     backupScore = 0;
-    backupDetail = '尚未创建整库备份';
+    backupDetail =
+        l?.security_score_backup_none ?? '尚未创建整库备份';
   } else if (file.backupAgeDays <= 7) {
     backupScore = 4;
-    backupDetail = '最近备份于 ${file.backupAgeDays} 天前';
+    backupDetail =
+        l?.security_score_backup_detail(file.backupAgeDays) ??
+        '最近备份于 ${file.backupAgeDays} 天前';
   } else if (file.backupAgeDays <= 30) {
     backupScore = 3;
-    backupDetail = '最近备份于 ${file.backupAgeDays} 天前';
+    backupDetail =
+        l?.security_score_backup_detail(file.backupAgeDays) ??
+        '最近备份于 ${file.backupAgeDays} 天前';
   } else if (file.backupAgeDays <= 90) {
     backupScore = 2;
-    backupDetail = '最近备份于 ${file.backupAgeDays} 天前';
+    backupDetail =
+        l?.security_score_backup_detail(file.backupAgeDays) ??
+        '最近备份于 ${file.backupAgeDays} 天前';
   } else {
     backupScore = 1;
-    backupDetail = '最近备份于 ${file.backupAgeDays} 天前（较久）';
+    backupDetail =
+        l?.security_score_backup_detail_long(file.backupAgeDays) ??
+        '最近备份于 ${file.backupAgeDays} 天前（较久）';
   }
   final List<SecurityScoreItem> fileItems = <SecurityScoreItem>[
     SecurityScoreItem(
       id: 'file.structure',
-      title: '密文对象与缩略图完整',
+      title: l?.security_score_item_structure_title ?? '密文对象与缩略图完整',
       detail: !file.available
-          ? '无法读取保险箱目录'
+          ? (l?.security_score_vault_dir_unreadable ?? '无法读取保险箱目录')
           : missing == 0 && nonCipher == 0
-          ? '对象 ${file.objectFiles} 个 / 缩略图 ${file.thumbFiles} 个，缺失 0、非密文 0'
-          : '缺失 $missing 项，非密文文件 $nonCipher 个'
-                '${file.orphanTotal > 0 ? '，孤儿密文 ${file.orphanTotal} 个' : ''}',
+          ? (l?.security_score_structure_detail_ok(
+                    file.objectFiles,
+                    file.thumbFiles,
+                  ) ??
+                '对象 ${file.objectFiles} 个 / 缩略图 ${file.thumbFiles} 个，缺失 0、非密文 0')
+          : (l?.security_score_structure_detail_bad(
+                    missing,
+                    nonCipher,
+                    file.orphanTotal,
+                  ) ??
+                (file.orphanTotal > 0
+                    ? '缺失 $missing 项，非密文文件 $nonCipher 个，孤儿密文 ${file.orphanTotal} 个'
+                    : '缺失 $missing 项，非密文文件 $nonCipher 个')),
       earned: structureScore,
       max: 12,
       status: !file.available
@@ -300,15 +401,24 @@ SecurityScoreResult computeSecurityScore({
       suggestion: !file.available
           ? null
           : structureScore < 12
-          ? '重新导入缺失条目或运行完整性检查；确认 objects/thumbs 下只有 .cbox 密文'
+          ? (l?.security_score_structure_suggestion ??
+                '重新导入缺失条目或运行完整性检查；确认 objects/thumbs 下只有 .cbox 密文')
           : null,
     ),
     SecurityScoreItem(
       id: 'file.metaIndex',
-      title: '元数据与索引',
+      title: l?.security_score_item_meta_index_title ?? '元数据与索引',
       detail: !file.available
-          ? '无法读取保险箱目录'
-          : 'vault.meta ${file.metaPresent ? '存在' : '缺失'} · index.enc ${file.indexPresent ? '存在且已解密加载' : '缺失/未加载'}',
+          ? (l?.security_score_vault_dir_unreadable ?? '无法读取保险箱目录')
+          : (l?.security_score_meta_index_detail(
+                    file.indexPresent
+                        ? l.security_status_loaded
+                        : l.security_status_not_loaded,
+                    file.metaPresent
+                        ? l.security_status_present
+                        : l.security_status_missing,
+                  ) ??
+                'vault.meta ${file.metaPresent ? '存在' : '缺失'} · index.enc ${file.indexPresent ? '存在且已解密加载' : '缺失/未加载'}'),
       earned: metaIndexScore,
       max: 4,
       status: !file.available
@@ -320,16 +430,22 @@ SecurityScoreResult computeSecurityScore({
           : SecurityItemStatus.bad,
       suggestion: !file.available || metaIndexScore == 4
           ? null
-          : '检查保险箱元数据与索引；必要时从备份恢复',
+          : (l?.security_score_meta_index_suggestion ??
+                '检查保险箱元数据与索引；必要时从备份恢复'),
     ),
     SecurityScoreItem(
       id: 'file.plaintext',
-      title: '无明文残留',
+      title: l?.security_score_item_plaintext_title ?? '无明文残留',
       detail: !file.available
-          ? '无法读取保险箱目录'
+          ? (l?.security_score_vault_dir_unreadable ?? '无法读取保险箱目录')
           : file.plaintextFiles == 0 && file.nonCipherTotal == 0
-          ? '对象/缩略图均为 .cbox；未发现图片/视频/文档明文扩展名'
-          : '发现明文扩展名 ${file.plaintextFiles} 个、非密文文件 ${file.nonCipherTotal} 个',
+          ? (l?.security_score_plaintext_detail_ok ??
+                '对象/缩略图均为 .cbox；未发现图片/视频/文档明文扩展名')
+          : (l?.security_score_plaintext_detail_bad(
+                    file.nonCipherTotal,
+                    file.plaintextFiles,
+                  ) ??
+                '发现明文扩展名 ${file.plaintextFiles} 个、非密文文件 ${file.nonCipherTotal} 个'),
       earned: plaintextScore,
       max: 8,
       status: !file.available
@@ -341,16 +457,18 @@ SecurityScoreResult computeSecurityScore({
           : SecurityItemStatus.bad,
       suggestion: !file.available || plaintextScore == 8
           ? null
-          : '清理保险箱目录中的明文/非 .cbox 文件；不要手动把解密内容放回 vault',
+          : (l?.security_score_plaintext_suggestion ??
+                '清理保险箱目录中的明文/非 .cbox 文件；不要手动把解密内容放回 vault'),
     ),
     SecurityScoreItem(
       id: 'file.temp',
-      title: '无临时文件残留',
+      title: l?.security_score_item_temp_title ?? '无临时文件残留',
       detail: !file.available
-          ? '无法读取保险箱目录'
+          ? (l?.security_score_vault_dir_unreadable ?? '无法读取保险箱目录')
           : file.tempFiles == 0
-          ? '未发现 .tmp / .part 残留'
-          : '发现 ${file.tempFiles} 个 .tmp / .part 残留',
+          ? (l?.security_score_temp_detail_ok ?? '未发现 .tmp / .part 残留')
+          : (l?.security_score_temp_detail_bad(file.tempFiles) ??
+                '发现 ${file.tempFiles} 个 .tmp / .part 残留'),
       earned: tempScore,
       max: 2,
       status: !file.available
@@ -360,11 +478,12 @@ SecurityScoreResult computeSecurityScore({
           : SecurityItemStatus.warn,
       suggestion: !file.available || tempScore == 2
           ? null
-          : '确认没有正在进行的导入/导出后，清理临时残留',
+          : (l?.security_score_temp_suggestion ??
+                '确认没有正在进行的导入/导出后，清理临时残留'),
     ),
     SecurityScoreItem(
       id: 'file.backup',
-      title: '备份时效',
+      title: l?.security_score_item_backup_title ?? '备份时效',
       detail: backupDetail,
       earned: backupScore,
       max: 4,
@@ -373,30 +492,45 @@ SecurityScoreResult computeSecurityScore({
           : backupScore >= 2
           ? SecurityItemStatus.warn
           : SecurityItemStatus.bad,
-      suggestion: backupScore >= 3 ? null : '在「数据与备份」中创建一份新的整库备份',
+      suggestion: backupScore >= 3
+          ? null
+          : (l?.security_score_backup_suggestion ??
+                '在「数据与备份」中创建一份新的整库备份'),
     ),
   ];
 
   final List<SecurityScoreSection> sections = <SecurityScoreSection>[
-    SecurityScoreSection(id: 'device', title: '设备安全', items: device),
-    SecurityScoreSection(id: 'app', title: '应用防护', items: app),
-    SecurityScoreSection(id: 'file', title: '文件安全', items: fileItems),
+    SecurityScoreSection(
+      id: 'device',
+      title: l?.security_score_section_device ?? '设备安全',
+      items: device,
+    ),
+    SecurityScoreSection(
+      id: 'app',
+      title: l?.security_score_section_app ?? '应用防护',
+      items: app,
+    ),
+    SecurityScoreSection(
+      id: 'file',
+      title: l?.security_score_section_file ?? '文件安全',
+      items: fileItems,
+    ),
   ];
   final int total = sections.fold<int>(0, (s, x) => s + x.earned).clamp(0, 100);
   final String grade;
   final String label;
   if (total >= 90) {
     grade = 'excellent';
-    label = '安全';
+    label = l?.security_score_grade_excellent ?? '安全';
   } else if (total >= 75) {
     grade = 'good';
-    label = '良好';
+    label = l?.security_score_grade_good ?? '良好';
   } else if (total >= 60) {
     grade = 'attention';
-    label = '需关注';
+    label = l?.security_score_grade_attention ?? '需关注';
   } else {
     grade = 'risk';
-    label = '风险';
+    label = l?.security_score_grade_risk ?? '风险';
   }
   return SecurityScoreResult(
     total: total,

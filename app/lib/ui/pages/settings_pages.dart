@@ -9,6 +9,7 @@ import '../../data/library_controller.dart';
 import '../../data/settings_provider.dart';
 import '../../data/vault_controller.dart';
 import '../../data/version.g.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_card.dart';
 import '../ds/ds_list_tile.dart';
 import '../ds/ds_misc.dart';
@@ -39,24 +40,30 @@ class SettingsValueText extends StatelessWidget {
   }
 }
 
-String themeModeLabel(String mode) => switch (mode) {
-  'light' => '浅色',
-  'dark' => '深色',
-  _ => '跟随系统',
-};
-
 /// 主题模式选择弹层：浅色 / 深色 / 跟随系统。走统一设置选项弹层样式。
 Future<void> showThemeModeSheet(BuildContext context, WidgetRef ref) async {
   final AppSettings st = ref.read(settingsProvider);
   await showSettingOptionsSheet(
     context: context,
-    title: '主题模式',
-    description: '选择界面外观；跟随系统会随系统深色模式自动切换',
+    title: l10n(context).settings_theme_mode_title,
+    description: l10n(context).settings_theme_mode_description,
     current: st.themeMode,
-    options: const <SettingOption>[
-      SettingOption('light', '浅色', subtitle: '默认白色背景'),
-      SettingOption('dark', '深色', subtitle: '默认黑色背景'),
-      SettingOption('system', '跟随系统', subtitle: '随系统深色模式自动切换'),
+    options: <SettingOption>[
+      SettingOption(
+        'light',
+        l10n(context).settings_theme_light,
+        subtitle: l10n(context).settings_theme_light_subtitle,
+      ),
+      SettingOption(
+        'dark',
+        l10n(context).settings_theme_dark,
+        subtitle: l10n(context).settings_theme_dark_subtitle,
+      ),
+      SettingOption(
+        'system',
+        l10n(context).settings_theme_follow_system,
+        subtitle: l10n(context).settings_theme_follow_system_subtitle,
+      ),
     ],
     onSelected: (String v) => ref
         .read(settingsProvider.notifier)
@@ -99,22 +106,70 @@ class AppearanceSettingsPage extends ConsumerWidget {
     final AppSettings st = ref.watch(settingsProvider);
     final SettingsNotifier notifier = ref.read(settingsProvider.notifier);
     return _SubPageScaffold(
-      title: '外观',
+      title: l10n(context).settings_appearance_title,
       children: <Widget>[
+        // 语言（docs/20 i18n）：跟随系统 / 简体中文 / English 三选一，
+        // 持久化 localeCode；MaterialApp locale 随 settingsProvider 变化即时重建。
         DsSection(
-          title: '主题',
+          title: l10n(context).settings_language_section_title,
+          children: <Widget>[
+            DsListTile(
+              key: const ValueKey('appearance.language'),
+              icon: Icons.translate_outlined,
+              title: l10n(context).settings_language_title,
+              trailing: SettingsValueText(
+                switch (st.localeCode) {
+                  'zh' => l10n(context).settings_language_zh,
+                  'en' => l10n(context).settings_language_en,
+                  _ => l10n(context).settings_language_follow_system,
+                },
+              ),
+              showChevron: false,
+              onTap: () => showSettingOptionsSheet(
+                context: context,
+                title: l10n(context).settings_language_title,
+                description: l10n(context).settings_language_description,
+                current: st.localeCode.isEmpty ? 'system' : st.localeCode,
+                options: <SettingOption>[
+                  SettingOption(
+                    'system',
+                    l10n(context).settings_language_follow_system,
+                  ),
+                  SettingOption('zh', l10n(context).settings_language_zh),
+                  SettingOption('en', l10n(context).settings_language_en),
+                ],
+                onSelected: (String v) => notifier.set(
+                  (AppSettings s) => s.localeCode = AppSettings.normalizeLocaleCode(
+                    v == 'system' ? '' : v,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: DsSpace.xl),
+        DsSection(
+          title: l10n(context).settings_theme_section_title,
           children: <Widget>[
             DsListTile(
               icon: Icons.palette_outlined,
-              title: '主题模式',
-              trailing: SettingsValueText(themeModeLabel(st.themeMode)),
+              title: l10n(context).settings_theme_mode_title,
+              trailing: SettingsValueText(
+                switch (st.themeMode) {
+                  'light' => l10n(context).settings_theme_light,
+                  'dark' => l10n(context).settings_theme_dark,
+                  _ => l10n(context).settings_theme_follow_system,
+                },
+              ),
               showChevron: false,
               onTap: () => showThemeModeSheet(context, ref),
             ),
             DsSwitchTile(
               icon: Icons.dark_mode_outlined,
-              title: '深色时间表',
-              subtitle: st.darkScheduleEnabled ? '到点自动切换深色，支持跨午夜' : '关闭（按主题模式）',
+              title: l10n(context).settings_dark_schedule_title,
+              subtitle: st.darkScheduleEnabled
+                  ? l10n(context).settings_dark_schedule_on_subtitle
+                  : l10n(context).settings_dark_schedule_off_subtitle,
               value: st.darkScheduleEnabled,
               onChanged: (bool v) =>
                   notifier.set((AppSettings s) => s.darkScheduleEnabled = v),
@@ -122,12 +177,13 @@ class AppearanceSettingsPage extends ConsumerWidget {
             if (st.darkScheduleEnabled) ...<Widget>[
               DsListTile(
                 icon: Icons.schedule_outlined,
-                title: '深色开始时间',
+                title: l10n(context).settings_dark_schedule_from_title,
                 trailing: SettingsValueText('${st.darkFromHour}:00'),
                 onTap: () => showSettingOptionsSheet(
                   context: context,
-                  title: '深色开始时间',
-                  description: '到点自动进入深色模式（支持跨午夜）',
+                  title: l10n(context).settings_dark_schedule_from_title,
+                  description:
+                      l10n(context).settings_dark_schedule_from_description,
                   current: '${st.darkFromHour}',
                   options: <SettingOption>[
                     for (int h = 0; h < 24; h++)
@@ -140,12 +196,12 @@ class AppearanceSettingsPage extends ConsumerWidget {
               ),
               DsListTile(
                 icon: Icons.schedule_outlined,
-                title: '深色结束时间',
+                title: l10n(context).settings_dark_schedule_to_title,
                 trailing: SettingsValueText('${st.darkToHour}:00'),
                 onTap: () => showSettingOptionsSheet(
                   context: context,
-                  title: '深色结束时间',
-                  description: '到点自动切回浅色 / 跟随系统',
+                  title: l10n(context).settings_dark_schedule_to_title,
+                  description: l10n(context).settings_dark_schedule_to_description,
                   current: '${st.darkToHour}',
                   options: <SettingOption>[
                     for (int h = 0; h < 24; h++)
@@ -161,22 +217,32 @@ class AppearanceSettingsPage extends ConsumerWidget {
         ),
         const SizedBox(height: DsSpace.xl),
         DsSection(
-          title: '界面',
+          title: l10n(context).settings_interface_section_title,
           children: <Widget>[
             DsListTile(
               icon: Icons.auto_awesome_outlined,
-              title: '液态玻璃',
+              title: l10n(context).settings_glass_title,
               trailing: SettingsValueText(
-                st.glassStyle == 'full' ? '完整' : '轻量',
+                st.glassStyle == 'full'
+                    ? l10n(context).settings_glass_full
+                    : l10n(context).settings_glass_lite,
               ),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '液态玻璃',
-                description: '完整档高光/折射更丰富但更耗 GPU；轻量档保留玻璃胶囊与弹簧，更流畅',
+                title: l10n(context).settings_glass_title,
+                description: l10n(context).settings_glass_description,
                 current: st.glassStyle,
-                options: const <SettingOption>[
-                  SettingOption('lite', '轻量', subtitle: '推荐 · 流畅优先'),
-                  SettingOption('full', '完整', subtitle: '高光/内容折射更丰富，高刷设备更佳'),
+                options: <SettingOption>[
+                  SettingOption(
+                    'lite',
+                    l10n(context).settings_glass_lite,
+                    subtitle: l10n(context).settings_glass_lite_subtitle,
+                  ),
+                  SettingOption(
+                    'full',
+                    l10n(context).settings_glass_full,
+                    subtitle: l10n(context).settings_glass_full_subtitle,
+                  ),
                 ],
                 onSelected: (String v) => notifier.set(
                   (AppSettings s) =>
@@ -186,17 +252,23 @@ class AppearanceSettingsPage extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.grid_view_rounded,
-              title: '网格列数',
-              trailing: SettingsValueText('${st.gridColumns} 列'),
+              title: l10n(context).settings_grid_columns_title,
+              trailing: SettingsValueText(
+                l10n(context).settings_grid_columns_value(st.gridColumns),
+              ),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '网格列数',
-                description: '也可在网格上双指捏合快速调整',
+                title: l10n(context).settings_grid_columns_title,
+                description: l10n(context).settings_grid_columns_description,
                 current: '${st.gridColumns}',
-                options: const <SettingOption>[
-                  SettingOption('2', '2 列'),
-                  SettingOption('3', '3 列', subtitle: '默认'),
-                  SettingOption('4', '4 列'),
+                options: <SettingOption>[
+                  SettingOption('2', l10n(context).settings_grid_columns_value(2)),
+                  SettingOption(
+                    '3',
+                    l10n(context).settings_grid_columns_value(3),
+                    subtitle: l10n(context).settings_default,
+                  ),
+                  SettingOption('4', l10n(context).settings_grid_columns_value(4)),
                 ],
                 onSelected: (String v) => notifier.set(
                   (AppSettings s) => s.gridColumns = int.parse(v),
@@ -205,21 +277,34 @@ class AppearanceSettingsPage extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.rounded_corner_rounded,
-              title: '网格圆角',
+              title: l10n(context).settings_grid_corner_title,
               trailing: SettingsValueText(
                 '${st.gridCorner.toStringAsFixed(0)} dp',
               ),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '网格圆角',
-                description: '图片/视频缩略图卡片的圆角大小',
+                title: l10n(context).settings_grid_corner_title,
+                description: l10n(context).settings_grid_corner_description,
                 current: st.gridCorner.toString(),
-                options: const <SettingOption>[
-                  SettingOption('8.0', '8 dp', subtitle: '更方正'),
+                options: <SettingOption>[
+                  SettingOption(
+                    '8.0',
+                    '8 dp',
+                    subtitle: l10n(context).settings_grid_corner_option_square_subtitle,
+                  ),
                   SettingOption('12.0', '12 dp'),
-                  SettingOption('16.0', '16 dp', subtitle: '默认（推荐）'),
+                  SettingOption(
+                    '16.0',
+                    '16 dp',
+                    subtitle:
+                        l10n(context).settings_grid_corner_option_default_subtitle,
+                  ),
                   SettingOption('20.0', '20 dp'),
-                  SettingOption('24.0', '24 dp', subtitle: '更圆润'),
+                  SettingOption(
+                    '24.0',
+                    '24 dp',
+                    subtitle: l10n(context).settings_grid_corner_option_round_subtitle,
+                  ),
                 ],
                 onSelected: (String v) => notifier.set(
                   (AppSettings s) => s.gridCorner = double.parse(v),
@@ -228,21 +313,33 @@ class AppearanceSettingsPage extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.grid_on_rounded,
-              title: '网格间距',
+              title: l10n(context).settings_grid_spacing_title,
               trailing: SettingsValueText(
                 '${st.gridSpacing.toStringAsFixed(0)} dp',
               ),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '网格间距',
-                description: '相邻缩略图之间的留白',
+                title: l10n(context).settings_grid_spacing_title,
+                description: l10n(context).settings_grid_spacing_description,
                 current: st.gridSpacing.toString(),
-                options: const <SettingOption>[
-                  SettingOption('2.0', '2 dp', subtitle: '更紧凑'),
+                options: <SettingOption>[
+                  SettingOption(
+                    '2.0',
+                    '2 dp',
+                    subtitle: l10n(context).settings_grid_spacing_option_compact_subtitle,
+                  ),
                   SettingOption('4.0', '4 dp'),
-                  SettingOption('5.0', '5 dp', subtitle: '默认'),
+                  SettingOption(
+                    '5.0',
+                    '5 dp',
+                    subtitle: l10n(context).settings_default,
+                  ),
                   SettingOption('8.0', '8 dp'),
-                  SettingOption('10.0', '10 dp', subtitle: '更疏朗'),
+                  SettingOption(
+                    '10.0',
+                    '10 dp',
+                    subtitle: l10n(context).settings_grid_spacing_option_spacious_subtitle,
+                  ),
                 ],
                 onSelected: (String v) => notifier.set(
                   (AppSettings s) => s.gridSpacing = double.parse(v),
@@ -251,18 +348,31 @@ class AppearanceSettingsPage extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.hd_outlined,
-              title: '缩略图质量',
-              subtitle: '对之后导入的图片/视频缩略图生效',
+              title: l10n(context).settings_thumb_quality_title,
+              subtitle: l10n(context).settings_thumb_quality_description,
               trailing: SettingsValueText('${st.thumbQualityPx} px'),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '缩略图质量',
-                description: '对之后导入的图片/视频缩略图生效',
+                title: l10n(context).settings_thumb_quality_title,
+                description: l10n(context).settings_thumb_quality_description,
                 current: '${st.thumbQualityPx}',
-                options: const <SettingOption>[
-                  SettingOption('256', '256 px', subtitle: '更省内存'),
-                  SettingOption('512', '512 px', subtitle: '平衡（推荐）'),
-                  SettingOption('1024', '1024 px', subtitle: '更清晰，占内存更多'),
+                options: <SettingOption>[
+                  SettingOption(
+                    '256',
+                    '256 px',
+                    subtitle: l10n(context).settings_thumb_quality_option_memory_subtitle,
+                  ),
+                  SettingOption(
+                    '512',
+                    '512 px',
+                    subtitle:
+                        l10n(context).settings_thumb_quality_option_balanced_subtitle,
+                  ),
+                  SettingOption(
+                    '1024',
+                    '1024 px',
+                    subtitle: l10n(context).settings_thumb_quality_option_sharp_subtitle,
+                  ),
                 ],
                 onSelected: (String v) => notifier.set(
                   (AppSettings s) => s.thumbQualityPx = int.parse(v),
@@ -271,16 +381,16 @@ class AppearanceSettingsPage extends ConsumerWidget {
             ),
             DsSwitchTile(
               icon: Icons.view_agenda_outlined,
-              title: '时间轴分组',
-              subtitle: '按年 → 日分组展示',
+              title: l10n(context).settings_timeline_grouped_title,
+              subtitle: l10n(context).settings_timeline_grouped_subtitle,
               value: st.timelineGrouped,
               onChanged: (bool v) =>
                   notifier.set((AppSettings s) => s.timelineGrouped = v),
             ),
             DsSwitchTile(
               icon: Icons.vibration_rounded,
-              title: '触感反馈',
-              subtitle: '选择、多选等操作的触觉反馈',
+              title: l10n(context).settings_haptic_title,
+              subtitle: l10n(context).settings_haptic_subtitle,
               value: st.hapticEnabled,
               onChanged: (bool v) =>
                   notifier.set((AppSettings s) => s.hapticEnabled = v),
@@ -288,20 +398,20 @@ class AppearanceSettingsPage extends ConsumerWidget {
             if (st.hapticEnabled)
               DsListTile(
                 icon: Icons.tune_rounded,
-                title: '触感强度',
+                title: l10n(context).settings_haptic_strength_title,
                 trailing: SettingsValueText(switch (st.hapticStrength) {
-                  'light' => '轻',
-                  'heavy' => '强',
-                  _ => '中',
+                  'light' => l10n(context).settings_haptic_light,
+                  'heavy' => l10n(context).settings_haptic_heavy,
+                  _ => l10n(context).settings_haptic_medium,
                 }),
                 onTap: () => showSettingOptionsSheet(
                   context: context,
-                  title: '触感强度',
+                  title: l10n(context).settings_haptic_strength_title,
                   current: st.hapticStrength,
-                  options: const <SettingOption>[
-                    SettingOption('light', '轻'),
-                    SettingOption('medium', '中'),
-                    SettingOption('heavy', '强'),
+                  options: <SettingOption>[
+                    SettingOption('light', l10n(context).settings_haptic_light),
+                    SettingOption('medium', l10n(context).settings_haptic_medium),
+                    SettingOption('heavy', l10n(context).settings_haptic_heavy),
                   ],
                   onSelected: (String v) =>
                       notifier.set((AppSettings s) => s.hapticStrength = v),
@@ -309,8 +419,8 @@ class AppearanceSettingsPage extends ConsumerWidget {
               ),
             DsSwitchTile(
               icon: Icons.motion_photos_off_outlined,
-              title: '减少动效',
-              subtitle: '取消位移/缩放/弹簧；Tab 切页与页面进入/返回仅保留淡化（约 100–300ms）',
+              title: l10n(context).settings_reduce_motion_title,
+              subtitle: l10n(context).settings_reduce_motion_subtitle,
               value: st.reduceMotion,
               onChanged: (bool v) =>
                   notifier.set((AppSettings s) => s.reduceMotion = v),
@@ -318,30 +428,41 @@ class AppearanceSettingsPage extends ConsumerWidget {
             DsListTile(
               key: const ValueKey('appearance.appTransition'),
               icon: Icons.animation_rounded,
-              title: '页面切换动效',
-              subtitle: '底部 Tab 切换与页面进入/返回的过渡风格；减少动效开启时统一退化为淡化',
+              title: l10n(context).settings_page_transition_title,
+              subtitle: l10n(context).settings_page_transition_subtitle,
               trailing: SettingsValueText(
                 switch (appTransitionModeFrom(st.appTransition)) {
-                  AppTransitionMode.fade => '淡入淡出',
-                  AppTransitionMode.slide => '滑动',
-                  AppTransitionMode.zoom => '缩放淡入',
+                  AppTransitionMode.fade =>
+                    l10n(context).settings_page_transition_fade,
+                  AppTransitionMode.slide =>
+                    l10n(context).settings_page_transition_slide,
+                  AppTransitionMode.zoom =>
+                    l10n(context).settings_page_transition_zoom,
                 },
               ),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '页面切换动效',
-                description: '底部 Tab 切换与页面进入/返回的过渡风格',
+                title: l10n(context).settings_page_transition_title,
+                description: l10n(context).settings_page_transition_description,
                 current: appTransitionModeToJson(
                   appTransitionModeFrom(st.appTransition),
                 ),
-                options: const <SettingOption>[
+                options: <SettingOption>[
                   SettingOption(
                     'fade',
-                    '淡入淡出',
-                    subtitle: '旧页淡出、新页淡入叠加（推荐）',
+                    l10n(context).settings_page_transition_fade,
+                    subtitle: l10n(context).settings_page_transition_fade_subtitle,
                   ),
-                  SettingOption('slide', '滑动', subtitle: '新页从右滑入、旧页左移'),
-                  SettingOption('zoom', '缩放淡入', subtitle: '新页轻微缩放 + 淡入'),
+                  SettingOption(
+                    'slide',
+                    l10n(context).settings_page_transition_slide,
+                    subtitle: l10n(context).settings_page_transition_slide_subtitle,
+                  ),
+                  SettingOption(
+                    'zoom',
+                    l10n(context).settings_page_transition_zoom,
+                    subtitle: l10n(context).settings_page_transition_zoom_subtitle,
+                  ),
                 ],
                 onSelected: (String v) => notifier.set(
                   (AppSettings s) => s.appTransition = appTransitionModeToJson(
@@ -355,13 +476,13 @@ class AppearanceSettingsPage extends ConsumerWidget {
         const SizedBox(height: DsSpace.xl),
         // 相册分类胶囊管理入口（docs/18 §5.1）：与长按胶囊打开的是同一面板。
         DsSection(
-          title: '相册分类',
+          title: l10n(context).settings_album_section_title,
           children: <Widget>[
             DsListTile(
               key: const ValueKey('appearance.capsules'),
               icon: Icons.sell_outlined,
-              title: '分类胶囊管理',
-              subtitle: '显示/隐藏预设 · 排序 · 新建自定义筛选胶囊',
+              title: l10n(context).settings_capsule_manager_title,
+              subtitle: l10n(context).settings_capsule_manager_subtitle,
               onTap: () => showCapsuleEditorSheet(context),
             ),
           ],
@@ -381,26 +502,43 @@ class SecuritySettingsPage extends ConsumerWidget {
     final AppSettings st = ref.watch(settingsProvider);
     final SettingsNotifier notifier = ref.read(settingsProvider.notifier);
     return _SubPageScaffold(
-      title: '安全',
+      title: l10n(context).settings_security_title,
       children: <Widget>[
         DsSection(
-          title: '安全',
+          title: l10n(context).settings_security_title,
           children: <Widget>[
             DsListTile(
               icon: Icons.timer_outlined,
-              title: '自动锁定',
-              trailing: SettingsValueText('${st.autoLockSeconds} 秒'),
+              title: l10n(context).settings_auto_lock_title,
+              trailing: SettingsValueText(
+                l10n(context).settings_seconds_value(st.autoLockSeconds),
+              ),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '自动锁定',
-                description: '切到后台后经过该时间自动锁定；导入/导出、画中画或后台播放进行中会延后锁定',
+                title: l10n(context).settings_auto_lock_title,
+                description: l10n(context).settings_auto_lock_description,
                 current: '${st.autoLockSeconds}',
-                options: const <SettingOption>[
-                  SettingOption('15', '15 秒'),
-                  SettingOption('30', '30 秒'),
-                  SettingOption('60', '1 分钟'),
-                  SettingOption('120', '2 分钟'),
-                  SettingOption('300', '5 分钟'),
+                options: <SettingOption>[
+                  SettingOption(
+                    '15',
+                    l10n(context).settings_seconds_value(15),
+                  ),
+                  SettingOption(
+                    '30',
+                    l10n(context).settings_seconds_value(30),
+                  ),
+                  SettingOption(
+                    '60',
+                    l10n(context).settings_minutes_value(1),
+                  ),
+                  SettingOption(
+                    '120',
+                    l10n(context).settings_minutes_value(2),
+                  ),
+                  SettingOption(
+                    '300',
+                    l10n(context).settings_minutes_value(5),
+                  ),
                 ],
                 onSelected: (String v) => notifier.set(
                   (AppSettings s) => s.autoLockSeconds = int.parse(v),
@@ -409,8 +547,8 @@ class SecuritySettingsPage extends ConsumerWidget {
             ),
             DsSwitchTile(
               icon: Icons.screenshot_monitor_outlined,
-              title: '截屏保护',
-              subtitle: '禁止截屏与最近任务预览；解锁/密码页面始终受保护',
+              title: l10n(context).settings_screenshot_protection_title,
+              subtitle: l10n(context).settings_screenshot_protection_subtitle,
               value: st.screenshotProtection,
               onChanged: (bool v) =>
                   notifier.set((AppSettings s) => s.screenshotProtection = v),
@@ -418,61 +556,76 @@ class SecuritySettingsPage extends ConsumerWidget {
             DsListTile(
               key: const ValueKey('security.previewVeil'),
               icon: Icons.blur_on_rounded,
-              title: '预览遮挡',
-              subtitle: '遮挡缩略图内容防肩窥；截图防泄由截屏保护（FLAG_SECURE）负责',
+              title: l10n(context).settings_preview_veil_title,
+              subtitle: l10n(context).settings_preview_veil_description,
               trailing: SettingsValueText(switch (previewVeilModeFrom(
                 st.previewVeilMode,
                 st.blurPreviews,
               )) {
-                PreviewVeilMode.mosaic => '马赛克',
-                PreviewVeilMode.mosaicSoft => '软边马赛克',
-                PreviewVeilMode.block => '色块化',
-                PreviewVeilMode.smear => '涂抹',
-                PreviewVeilMode.oil => '油画',
-                PreviewVeilMode.halftone => '半色调',
-                PreviewVeilMode.blur => '高斯模糊',
-                PreviewVeilMode.off => '关闭',
+                PreviewVeilMode.mosaic =>
+                  l10n(context).settings_preview_veil_mosaic,
+                PreviewVeilMode.mosaicSoft =>
+                  l10n(context).settings_preview_veil_mosaic_soft,
+                PreviewVeilMode.block =>
+                  l10n(context).settings_preview_veil_block,
+                PreviewVeilMode.smear =>
+                  l10n(context).settings_preview_veil_smear,
+                PreviewVeilMode.oil => l10n(context).settings_preview_veil_oil,
+                PreviewVeilMode.halftone =>
+                  l10n(context).settings_preview_veil_halftone,
+                PreviewVeilMode.blur =>
+                  l10n(context).settings_preview_veil_blur,
+                PreviewVeilMode.off => l10n(context).settings_off,
               }),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '预览遮挡',
-                description: '遮挡缩略图内容防肩窥；截图防泄由截屏保护（FLAG_SECURE）负责',
+                title: l10n(context).settings_preview_veil_title,
+                description: l10n(context).settings_preview_veil_description,
                 current: previewVeilModeToJson(
                   previewVeilModeFrom(st.previewVeilMode, st.blurPreviews),
                 ),
-                options: const <SettingOption>[
-                  SettingOption('off', '关闭', subtitle: '缩略图原样显示'),
+                options: <SettingOption>[
+                  SettingOption(
+                    'off',
+                    l10n(context).settings_off,
+                    subtitle: l10n(context).settings_preview_veil_off_subtitle,
+                  ),
                   SettingOption(
                     'mosaic',
-                    '马赛克（推荐）',
-                    subtitle: '硬边像素块遮挡，几乎零 GPU 开销',
+                    l10n(context).settings_preview_veil_mosaic_option,
+                    subtitle: l10n(context).settings_preview_veil_mosaic_subtitle,
                   ),
                   SettingOption(
                     'mosaicSoft',
-                    '软边马赛克',
-                    subtitle: '柔和像素块遮挡，零 GPU 开销',
+                    l10n(context).settings_preview_veil_mosaic_soft,
+                    subtitle:
+                        l10n(context).settings_preview_veil_mosaic_soft_subtitle,
                   ),
                   SettingOption(
                     'block',
-                    '色块化',
-                    subtitle: '纯色块拼贴，遮挡更强、解码更省',
+                    l10n(context).settings_preview_veil_block,
+                    subtitle: l10n(context).settings_preview_veil_block_subtitle,
                   ),
                   SettingOption(
                     'smear',
-                    '涂抹',
-                    subtitle: '流动涂抹遮挡，一次性处理无持续开销',
+                    l10n(context).settings_preview_veil_smear,
+                    subtitle: l10n(context).settings_preview_veil_smear_subtitle,
                   ),
                   SettingOption(
                     'oil',
-                    '油画',
-                    subtitle: '油画色块遮挡，一次性处理无持续开销',
+                    l10n(context).settings_preview_veil_oil,
+                    subtitle: l10n(context).settings_preview_veil_oil_subtitle,
                   ),
                   SettingOption(
                     'halftone',
-                    '半色调',
-                    subtitle: '彩色网点遮挡，一次性处理无持续开销',
+                    l10n(context).settings_preview_veil_halftone,
+                    subtitle: l10n(context).settings_preview_veil_halftone_subtitle,
                   ),
-                  SettingOption('blur', '高斯模糊', subtitle: '更柔和的小纹理模糊，开销略高'),
+                  SettingOption(
+                    'blur',
+                    l10n(context).settings_preview_veil_blur,
+                    subtitle: l10n(context).settings_preview_veil_blur_subtitle,
+                  ),
                 ],
                 onSelected: (String v) => notifier.set(
                   (AppSettings s) => s.previewVeilMode = previewVeilModeToJson(
@@ -483,8 +636,8 @@ class SecuritySettingsPage extends ConsumerWidget {
             ),
             DsSwitchTile(
               icon: Icons.image_not_supported_outlined,
-              title: '导出时剥离 EXIF',
-              subtitle: '≤64MB 且可解码的 JPEG 重编码去除 EXIF/定位；其他格式原样导出',
+              title: l10n(context).settings_strip_exif_title,
+              subtitle: l10n(context).settings_strip_exif_subtitle,
               value: st.stripExifOnExport,
               onChanged: (bool v) =>
                   notifier.set((AppSettings s) => s.stripExifOnExport = v),
@@ -492,8 +645,8 @@ class SecuritySettingsPage extends ConsumerWidget {
             if (!decoy)
               DsListTile(
                 icon: Icons.password_rounded,
-                title: '修改主密码',
-                subtitle: '验证原密码后设置新密码',
+                title: l10n(context).settings_change_password_title,
+                subtitle: l10n(context).settings_change_password_subtitle,
                 onTap: () => showDsSheet<void>(
                   context: context,
                   builder: (BuildContext ctx) => const ChangePasswordSheet(),
@@ -501,8 +654,8 @@ class SecuritySettingsPage extends ConsumerWidget {
               ),
             DsListTile(
               icon: Icons.lock_outline_rounded,
-              title: '立即锁定',
-              subtitle: '关闭会话并清除内存密钥',
+              title: l10n(context).settings_lock_now_title,
+              subtitle: l10n(context).settings_lock_now_subtitle,
               onTap: () {
                 // 安全/设置是压栈的二级页：先退出业务路由，再换回锁屏，
                 // 否则根 home 已切成锁屏但旧二级页仍盖在 Navigator 顶部。
@@ -537,24 +690,28 @@ class PlaybackSettingsPage extends ConsumerWidget {
     final AppSettings st = ref.watch(settingsProvider);
     final SettingsNotifier notifier = ref.read(settingsProvider.notifier);
     return _SubPageScaffold(
-      title: '播放与查看器',
+      title: l10n(context).settings_playback_page_title,
       children: <Widget>[
         DsSection(
-          title: '播放',
+          title: l10n(context).settings_playback_section_title,
           children: <Widget>[
             DsListTile(
               icon: Icons.speed_rounded,
-              title: '默认倍速',
+              title: l10n(context).settings_default_speed_title,
               trailing: SettingsValueText(
                 '${st.defaultPlaybackSpeed.toStringAsFixed(st.defaultPlaybackSpeed == 1.0 ? 1 : 2)}x',
               ),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '默认倍速',
-                description: '新打开视频时的初始播放速度',
+                title: l10n(context).settings_default_speed_title,
+                description: l10n(context).settings_default_speed_description,
                 current: st.defaultPlaybackSpeed.toString(),
-                options: const <SettingOption>[
-                  SettingOption('0.5', '0.5x', subtitle: '慢放'),
+                options: <SettingOption>[
+                  SettingOption(
+                    '0.5',
+                    '0.5x',
+                    subtitle: l10n(context).video_speed_slow,
+                  ),
                   SettingOption('0.75', '0.75x'),
                   SettingOption('1.0', '1.0x'),
                   SettingOption('1.25', '1.25x'),
@@ -569,17 +726,22 @@ class PlaybackSettingsPage extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.fast_forward_rounded,
-              title: '长按倍速',
+              title: l10n(context).settings_long_press_speed_title,
               trailing: SettingsValueText(
-                st.longPressSpeed <= 0 ? '3.0x（默认）' : '${st.longPressSpeed}x',
+                st.longPressSpeed <= 0
+                    ? l10n(context).settings_long_press_speed_default_value
+                    : '${st.longPressSpeed}x',
               ),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '长按倍速',
-                description: '播放中长按画面时的临时播放速度，松手恢复',
+                title: l10n(context).settings_long_press_speed_title,
+                description: l10n(context).settings_long_press_speed_description,
                 current: st.longPressSpeed.toString(),
-                options: const <SettingOption>[
-                  SettingOption('0.0', '默认（3.0x）'),
+                options: <SettingOption>[
+                  SettingOption(
+                    '0.0',
+                    l10n(context).settings_long_press_speed_default_label,
+                  ),
                   SettingOption('2.0', '2.0x'),
                   SettingOption('3.0', '3.0x'),
                   SettingOption('5.0', '5.0x'),
@@ -591,21 +753,23 @@ class PlaybackSettingsPage extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.skip_next_outlined,
-              title: '片头跳过',
+              title: l10n(context).settings_intro_skip_title,
               trailing: SettingsValueText(
-                st.introSkipSeconds <= 0 ? '关闭' : '${st.introSkipSeconds} 秒',
+                st.introSkipSeconds <= 0
+                    ? l10n(context).settings_off
+                    : l10n(context).settings_seconds_value(st.introSkipSeconds),
               ),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '片头跳过',
-                description: '打开视频且没有合法续播点时，自动从该秒数开始播放',
+                title: l10n(context).settings_intro_skip_title,
+                description: l10n(context).settings_intro_skip_description,
                 current: '${st.introSkipSeconds}',
-                options: const <SettingOption>[
-                  SettingOption('0', '关闭'),
-                  SettingOption('3', '3 秒'),
-                  SettingOption('5', '5 秒'),
-                  SettingOption('10', '10 秒'),
-                  SettingOption('15', '15 秒'),
+                options: <SettingOption>[
+                  SettingOption('0', l10n(context).settings_off),
+                  SettingOption('3', l10n(context).settings_seconds_value(3)),
+                  SettingOption('5', l10n(context).settings_seconds_value(5)),
+                  SettingOption('10', l10n(context).settings_seconds_value(10)),
+                  SettingOption('15', l10n(context).settings_seconds_value(15)),
                 ],
                 onSelected: (String v) => notifier.set(
                   (AppSettings s) => s.introSkipSeconds = int.parse(v),
@@ -614,21 +778,23 @@ class PlaybackSettingsPage extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.skip_previous_outlined,
-              title: '片尾跳过',
+              title: l10n(context).settings_end_skip_title,
               trailing: SettingsValueText(
-                st.endSkipSeconds <= 0 ? '关闭' : '${st.endSkipSeconds} 秒',
+                st.endSkipSeconds <= 0
+                    ? l10n(context).settings_off
+                    : l10n(context).settings_seconds_value(st.endSkipSeconds),
               ),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '片尾跳过',
-                description: '临近结尾时自动跳到下一集（需开启自动连播；单集循环优先）',
+                title: l10n(context).settings_end_skip_title,
+                description: l10n(context).settings_end_skip_description,
                 current: '${st.endSkipSeconds}',
-                options: const <SettingOption>[
-                  SettingOption('0', '关闭'),
-                  SettingOption('3', '3 秒'),
-                  SettingOption('5', '5 秒'),
-                  SettingOption('10', '10 秒'),
-                  SettingOption('15', '15 秒'),
+                options: <SettingOption>[
+                  SettingOption('0', l10n(context).settings_off),
+                  SettingOption('3', l10n(context).settings_seconds_value(3)),
+                  SettingOption('5', l10n(context).settings_seconds_value(5)),
+                  SettingOption('10', l10n(context).settings_seconds_value(10)),
+                  SettingOption('15', l10n(context).settings_seconds_value(15)),
                 ],
                 onSelected: (String v) => notifier.set(
                   (AppSettings s) => s.endSkipSeconds = int.parse(v),
@@ -637,14 +803,14 @@ class PlaybackSettingsPage extends ConsumerWidget {
             ),
             DsSwitchTile(
               icon: Icons.skip_next_outlined,
-              title: '自动连播',
+              title: l10n(context).settings_auto_play_next_title,
               value: st.autoPlayNext,
               onChanged: (bool v) =>
                   notifier.set((AppSettings s) => s.autoPlayNext = v),
             ),
             DsSwitchTile(
               icon: Icons.history_rounded,
-              title: '记忆播放位置',
+              title: l10n(context).settings_remember_position_title,
               value: st.rememberPosition,
               onChanged: (bool v) {
                 notifier.set((AppSettings s) => s.rememberPosition = v);
@@ -658,18 +824,24 @@ class PlaybackSettingsPage extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.fast_rewind_rounded,
-              title: '快进 / 快退步长',
-              subtitle: '双击画面或使用控制条快进/快退时的步长，画中画按钮同步生效',
-              trailing: SettingsValueText('${st.seekStepSeconds} 秒'),
+              title: l10n(context).settings_seek_step_title,
+              subtitle: l10n(context).settings_seek_step_subtitle,
+              trailing: SettingsValueText(
+                l10n(context).settings_seconds_value(st.seekStepSeconds),
+              ),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '快进 / 快退步长',
+                title: l10n(context).settings_seek_step_title,
                 current: '${st.seekStepSeconds}',
-                options: const <SettingOption>[
-                  SettingOption('5', '5 秒'),
-                  SettingOption('10', '10 秒', subtitle: '默认'),
-                  SettingOption('15', '15 秒'),
-                  SettingOption('30', '30 秒'),
+                options: <SettingOption>[
+                  SettingOption('5', l10n(context).settings_seconds_value(5)),
+                  SettingOption(
+                    '10',
+                    l10n(context).settings_seconds_value(10),
+                    subtitle: l10n(context).settings_default,
+                  ),
+                  SettingOption('15', l10n(context).settings_seconds_value(15)),
+                  SettingOption('30', l10n(context).settings_seconds_value(30)),
                 ],
                 onSelected: (String v) => notifier.set(
                   (AppSettings s) => s.seekStepSeconds = int.parse(v),
@@ -678,53 +850,52 @@ class PlaybackSettingsPage extends ConsumerWidget {
             ),
             DsSwitchTile(
               icon: Icons.headphones_outlined,
-              title: '后台播放',
-              subtitle: '画中画始终继续；开启后切到后台也继续（与其他 App 混音、互不抢焦点）',
+              title: l10n(context).settings_background_play_title,
+              subtitle: l10n(context).settings_background_play_subtitle,
               value: st.backgroundPlay,
               onChanged: (bool v) =>
                   notifier.set((AppSettings s) => s.backgroundPlay = v),
             ),
             DsSwitchTile(
               icon: Icons.picture_in_picture_alt_rounded,
-              title: '画中画小窗',
-              subtitle: '播放中按 Home 自动进入小窗（PIP）',
+              title: l10n(context).settings_pip_title,
+              subtitle: l10n(context).settings_pip_subtitle,
               value: st.autoPipEnabled,
               onChanged: (bool v) =>
                   notifier.set((AppSettings s) => s.autoPipEnabled = v),
             ),
             DsSwitchTile(
               icon: Icons.volume_off_rounded,
-              title: '静音启动',
-              subtitle: '每次打开新视频先静音，进入播放器后可手动开启声音',
+              title: l10n(context).settings_mute_start_title,
+              subtitle: l10n(context).settings_mute_start_subtitle,
               value: st.videoMuteStart,
               onChanged: (bool v) =>
                   notifier.set((AppSettings s) => s.videoMuteStart = v),
             ),
             DsSwitchTile(
               icon: Icons.brightness_6_outlined,
-              title: '记住播放亮度',
-              subtitle: '打开视频时恢复上次播放器窗口亮度；关闭后不跨次恢复',
+              title: l10n(context).settings_remember_brightness_title,
+              subtitle: l10n(context).settings_remember_brightness_subtitle,
               value: st.rememberBrightness,
               onChanged: (bool v) =>
                   notifier.set((AppSettings s) => s.rememberBrightness = v),
             ),
             DsListTile(
               icon: Icons.graphic_eq_rounded,
-              title: '响度增强',
-              subtitle: '经系统 LoudnessEnhancer 提升媒体输出增益；部分机型/播放器可能不支持',
+              title: l10n(context).settings_loudness_boost_title,
+              subtitle: l10n(context).settings_loudness_boost_subtitle,
               trailing: SettingsValueText(
                 st.loudnessBoostDb <= 0
-                    ? '关闭'
+                    ? l10n(context).settings_off
                     : '${st.loudnessBoostDb.toStringAsFixed(0)} dB',
               ),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '响度增强',
-                description:
-                    '经系统 LoudnessEnhancer 提升媒体输出增益；部分机型/播放器可能不支持，需以实际听感为准',
+                title: l10n(context).settings_loudness_boost_title,
+                description: l10n(context).settings_loudness_boost_description,
                 current: st.loudnessBoostDb.toString(),
-                options: const <SettingOption>[
-                  SettingOption('0.0', '关闭'),
+                options: <SettingOption>[
+                  SettingOption('0.0', l10n(context).settings_off),
                   SettingOption('3.0', '3 dB'),
                   SettingOption('6.0', '6 dB'),
                   SettingOption('9.0', '9 dB'),
@@ -740,24 +911,32 @@ class PlaybackSettingsPage extends ConsumerWidget {
         ),
         const SizedBox(height: DsSpace.xl),
         DsSection(
-          title: '查看器',
+          title: l10n(context).settings_viewer_section_title,
           children: <Widget>[
             DsListTile(
               icon: Icons.contrast_rounded,
-              title: '查看器留白浓度',
+              title: l10n(context).settings_viewer_dim_title,
               trailing: SettingsValueText(
                 '${(st.viewerDimAlpha * 100).round()}%',
               ),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '查看器留白浓度',
-                description: '图片外背景的遮罩浓度；数值越低越能透出下层界面',
+                title: l10n(context).settings_viewer_dim_title,
+                description: l10n(context).settings_viewer_dim_description,
                 current: st.viewerDimAlpha.toString(),
-                options: const <SettingOption>[
-                  SettingOption('1.0', '100%', subtitle: '不透视下层界面'),
+                options: <SettingOption>[
+                  SettingOption(
+                    '1.0',
+                    '100%',
+                    subtitle: l10n(context).settings_viewer_dim_option_full_subtitle,
+                  ),
                   SettingOption('0.75', '75%'),
                   SettingOption('0.5', '50%'),
-                  SettingOption('0.25', '25%', subtitle: '透视更多背景'),
+                  SettingOption(
+                    '0.25',
+                    '25%',
+                    subtitle: l10n(context).settings_viewer_dim_option_more_subtitle,
+                  ),
                 ],
                 onSelected: (String v) => notifier.set(
                   (AppSettings s) => s.viewerDimAlpha = double.parse(v),
@@ -766,32 +945,36 @@ class PlaybackSettingsPage extends ConsumerWidget {
             ),
             DsSwitchTile(
               icon: Icons.touch_app_outlined,
-              title: '查看器手势提示',
-              subtitle: '打开查看器时短暂显示手势说明',
+              title: l10n(context).settings_gesture_hints_title,
+              subtitle: l10n(context).settings_gesture_hints_subtitle,
               value: st.showGestureHints,
               onChanged: (bool v) =>
                   notifier.set((AppSettings s) => s.showGestureHints = v),
             ),
             DsSwitchTile(
               icon: Icons.view_carousel_outlined,
-              title: '底部胶片条',
-              subtitle: '图片查看器底部显示可滑动的缩略图条',
+              title: l10n(context).settings_film_strip_title,
+              subtitle: l10n(context).settings_film_strip_subtitle,
               value: st.filmStripEnabled,
               onChanged: (bool v) =>
                   notifier.set((AppSettings s) => s.filmStripEnabled = v),
             ),
             DsListTile(
               icon: Icons.zoom_in_rounded,
-              title: '双击缩放倍率',
+              title: l10n(context).settings_double_tap_zoom_title,
               trailing: SettingsValueText('${st.doubleTapZoom}x'),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '双击缩放倍率',
-                description: '在图片查看器双击画面时放大到的倍率',
+                title: l10n(context).settings_double_tap_zoom_title,
+                description: l10n(context).settings_double_tap_zoom_description,
                 current: st.doubleTapZoom.toString(),
-                options: const <SettingOption>[
+                options: <SettingOption>[
                   SettingOption('2.0', '2.0x'),
-                  SettingOption('2.5', '2.5x', subtitle: '默认'),
+                  SettingOption(
+                    '2.5',
+                    '2.5x',
+                    subtitle: l10n(context).settings_default,
+                  ),
                   SettingOption('3.0', '3.0x'),
                   SettingOption('4.0', '4.0x'),
                 ],
@@ -817,31 +1000,39 @@ class DataSettingsPage extends ConsumerWidget {
     final AppSettings st = ref.watch(settingsProvider);
     final SettingsNotifier notifier = ref.read(settingsProvider.notifier);
     return _SubPageScaffold(
-      title: decoy ? '数据' : '数据与备份',
+      title: decoy
+          ? l10n(context).settings_data_title_decoy
+          : l10n(context).settings_data_title,
       children: <Widget>[
         DsSection(
-          title: decoy ? '数据' : '数据与备份',
+          title: decoy
+              ? l10n(context).settings_data_title_decoy
+              : l10n(context).settings_data_title,
           children: <Widget>[
             DsSwitchTile(
               icon: Icons.drive_file_move_outline,
-              title: '导入后询问删除原文件',
-              subtitle: '成功导入后提供「保留 / 删除」选择；删除时显示进度，失败或隔离文件保留',
+              title: l10n(context).settings_import_ask_delete_title,
+              subtitle: l10n(context).settings_import_ask_delete_subtitle,
               value: st.importMoveEnabled,
               onChanged: (bool v) =>
                   notifier.set((AppSettings s) => s.importMoveEnabled = v),
             ),
             DsListTile(
               icon: Icons.rule_rounded,
-              title: '大文件筛选阈值',
-              subtitle: '「大文件」筛选胶囊使用的体积阈值',
+              title: l10n(context).settings_large_file_threshold_title,
+              subtitle: l10n(context).settings_large_file_threshold_subtitle,
               trailing: SettingsValueText('${st.ruleLargeMb} MB'),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '大文件筛选阈值',
+                title: l10n(context).settings_large_file_threshold_title,
                 current: '${st.ruleLargeMb}',
-                options: const <SettingOption>[
+                options: <SettingOption>[
                   SettingOption('5', '5 MB'),
-                  SettingOption('10', '10 MB', subtitle: '默认'),
+                  SettingOption(
+                    '10',
+                    '10 MB',
+                    subtitle: l10n(context).settings_default,
+                  ),
                   SettingOption('25', '25 MB'),
                   SettingOption('50', '50 MB'),
                   SettingOption('100', '100 MB'),
@@ -854,16 +1045,16 @@ class DataSettingsPage extends ConsumerWidget {
             if (!decoy)
               DsListTile(
                 icon: Icons.backup_outlined,
-                title: '整库备份（CBBX）',
-                subtitle: '创建整库备份 / 从备份恢复',
+                title: l10n(context).settings_full_backup_title,
+                subtitle: l10n(context).settings_full_backup_subtitle,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(builder: (_) => const BackupPage()),
                 ),
               ),
             DsListTile(
               icon: Icons.pie_chart_outline_rounded,
-              title: '存储分析',
-              subtitle: '分类占用、回收站与密文占盘',
+              title: l10n(context).storage_title,
+              subtitle: l10n(context).settings_storage_analysis_subtitle,
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const StorageAnalysisPage(),
@@ -872,19 +1063,30 @@ class DataSettingsPage extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.auto_delete_outlined,
-              title: '回收站保留期',
-              subtitle: '到期项目会在下次解锁或修改保留期时自动彻底删除',
-              trailing: SettingsValueText('${st.recycleRetentionDays} 天'),
+              title: l10n(context).settings_recycle_retention_title,
+              subtitle: l10n(context).settings_recycle_retention_subtitle,
+              trailing: SettingsValueText(
+                l10n(context).settings_days_value(st.recycleRetentionDays),
+              ),
               onTap: () => showSettingOptionsSheet(
                 context: context,
-                title: '回收站保留期',
-                description: '到期项目将自动彻底删除且无法恢复；缩短保留期会立即清理已超期的项目',
+                title: l10n(context).settings_recycle_retention_title,
+                description: l10n(context).settings_recycle_retention_description,
                 current: '${st.recycleRetentionDays}',
-                options: const <SettingOption>[
-                  SettingOption('7', '7 天', subtitle: '更快释放空间'),
-                  SettingOption('30', '30 天', subtitle: '默认'),
-                  SettingOption('60', '60 天'),
-                  SettingOption('90', '90 天'),
+                options: <SettingOption>[
+                  SettingOption(
+                    '7',
+                    l10n(context).settings_days_value(7),
+                    subtitle:
+                        l10n(context).settings_recycle_retention_option_faster_subtitle,
+                  ),
+                  SettingOption(
+                    '30',
+                    l10n(context).settings_days_value(30),
+                    subtitle: l10n(context).settings_default,
+                  ),
+                  SettingOption('60', l10n(context).settings_days_value(60)),
+                  SettingOption('90', l10n(context).settings_days_value(90)),
                 ],
                 onSelected: (String v) {
                   final int days = int.parse(v);
@@ -901,16 +1103,18 @@ class DataSettingsPage extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.delete_outline_rounded,
-              title: '回收站',
-              subtitle: '到期自动清理 · 保留 ${st.recycleRetentionDays} 天',
+              title: l10n(context).trash_title,
+              subtitle: l10n(context).settings_recycle_subtitle(
+                st.recycleRetentionDays,
+              ),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => const RecyclePage()),
               ),
             ),
             DsListTile(
               icon: Icons.cleaning_services_outlined,
-              title: '查重清理',
-              subtitle: '完全重复 / 相似图片',
+              title: l10n(context).dedup_title,
+              subtitle: l10n(context).settings_dedup_clean_subtitle,
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => const DedupPage()),
               ),
@@ -932,32 +1136,32 @@ class AboutSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _SubPageScaffold(
-      title: '关于',
+      title: l10n(context).settings_about_title,
       children: <Widget>[
         DsSection(
-          title: '关于',
+          title: l10n(context).settings_about_title,
           children: <Widget>[
-            const DsListTile(
+            DsListTile(
               icon: Icons.info_outline_rounded,
-              title: '版本',
+              title: l10n(context).settings_about_version_title,
               trailing: SettingsValueText('$appVersion ($kAppVersionCode)'),
               showChevron: false,
             ),
-            const DsListTile(
+            DsListTile(
               icon: Icons.shield_outlined,
-              title: '密盾 CipherShield',
-              subtitle: 'AES-256-GCM · Argon2id · 仅本机回环',
+              title: l10n(context).settings_about_app_name,
+              subtitle: l10n(context).home_vault_desc,
               showChevron: false,
             ),
             DsListTile(
               icon: Icons.description_outlined,
-              title: '开源许可',
-              subtitle: 'SecLists 等第三方组件许可（MIT）',
+              title: l10n(context).settings_about_license_title,
+              subtitle: l10n(context).settings_about_license_subtitle,
               onTap: () => showLicensePage(
                 context: context,
-                applicationName: '密盾 CipherShield',
+                applicationName: l10n(context).settings_about_app_name,
                 applicationVersion: '$appVersion ($kAppVersionCode)',
-                applicationLegalese: '本地加密保险箱',
+                applicationLegalese: l10n(context).settings_about_legalese,
               ),
             ),
           ],
@@ -997,8 +1201,8 @@ class AboutSettingsPage extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        const Text(
-                          '加密方式 · 交互式图解',
+                        Text(
+                          l10n(context).settings_about_guide_title,
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
@@ -1006,7 +1210,7 @@ class AboutSettingsPage extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '5 步看懂：主密码 → Argon2id → VMK → 每对象 DEK → 密文/销毁',
+                          l10n(context).settings_about_guide_summary,
                           style: TextStyle(
                             fontSize: 11.5,
                             color: DsColors.textSecondary,
@@ -1026,7 +1230,10 @@ class AboutSettingsPage extends StatelessWidget {
               // 迷你流程图（图文结合）：只作概览，点开可看每一步的完整示意与参数。
               Row(
                 children: <Widget>[
-                  _MiniNode(icon: Icons.password_rounded, label: '主密码'),
+                  _MiniNode(
+                    icon: Icons.password_rounded,
+                    label: l10n(context).settings_about_step_master_password,
+                  ),
                   _MiniArrow(),
                   _MiniNode(
                     icon: Icons.hourglass_bottom_rounded,
@@ -1035,12 +1242,15 @@ class AboutSettingsPage extends StatelessWidget {
                   _MiniArrow(),
                   _MiniNode(icon: Icons.vpn_key_outlined, label: 'VMK'),
                   _MiniArrow(),
-                  _MiniNode(icon: Icons.lock_outline_rounded, label: '密文'),
+                  _MiniNode(
+                    icon: Icons.lock_outline_rounded,
+                    label: l10n(context).settings_about_step_ciphertext,
+                  ),
                 ],
               ),
               const SizedBox(height: DsSpace.sm),
               Text(
-                '点按进入交互页：可切换 5 个步骤，查看每一步的密钥链、算法与安全边界。',
+                l10n(context).settings_about_guide_hint,
                 style: TextStyle(fontSize: 11, color: DsColors.textTertiary),
               ),
             ],

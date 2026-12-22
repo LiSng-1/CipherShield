@@ -9,9 +9,11 @@
 /// - 强度（仅提示）：[assessMasterPassword] 的 `strength/band/label`，不参与任何放行判定。
 /// - 归一化只用于判定，绝不改写真实密码（传给 Rust 的字节始终是用户原始输入）。
 ///
-/// 本文件为纯 Dart（不依赖 Flutter），可在任意单测/工具中同步调用。
+/// 文案经 `gL10n` 取本地化（docs/20 §5 数据层模式）：无 context，未同步
+/// （启动首帧前/纯单测）时回退中文原文，与 arb 模板值逐字一致。
 library;
 
+import '../l10n/l10n.dart';
 import 'password_blacklist.g.dart';
 
 /// 主密码最低长度（Unicode 码点，中文等非 ASCII 字符也按 1 个码点计）。
@@ -377,28 +379,49 @@ bool _allDigits(List<int> runes) {
 // 公开 API
 // ---------------------------------------------------------------------------
 
+/// 把调用方传入的中文 label（'主密码' / '新密码'）映射为当前语言的显示词。
+/// 调用方在 scope 外保持中文入参；本函数只在 gL10n 可用时替换为本地化词。
+String _localizedLabel(String label) {
+  final AppLocalizations? l = gL10n;
+  if (l == null) return label;
+  if (label == '新密码') return l.security_label_new_password;
+  if (label == '主密码') return l.security_label_master_password;
+  return label;
+}
+
 String _messageFor(MasterPasswordIssue issue, String label) {
+  final AppLocalizations? l = gL10n;
+  final String name = _localizedLabel(label);
   switch (issue) {
     case MasterPasswordIssue.empty:
-      return '请输入$label';
+      return l?.security_policy_empty(name) ?? '请输入$label';
     case MasterPasswordIssue.tooShort:
-      return '$label至少 $kMinMasterPasswordLength 位';
+      return l?.security_policy_too_short(name, kMinMasterPasswordLength) ??
+          '$label至少 $kMinMasterPasswordLength 位';
     case MasterPasswordIssue.tooFewEffective:
-      return '密码中有效字符过少，请减少空格或分隔符';
+      return l?.security_policy_too_few_effective ??
+          '密码中有效字符过少，请减少空格或分隔符';
     case MasterPasswordIssue.allSame:
-      return '密码几乎只有一个字符，请使用更随机的组合';
+      return l?.security_policy_all_same ??
+          '密码几乎只有一个字符，请使用更随机的组合';
     case MasterPasswordIssue.dominantCharacter:
-      return '密码中同一字符占比过高，请使用更随机的组合';
+      return l?.security_policy_dominant_character ??
+          '密码中同一字符占比过高，请使用更随机的组合';
     case MasterPasswordIssue.repeatedPattern:
-      return '密码是重复的短片段，请使用更随机的组合';
+      return l?.security_policy_repeated_pattern ??
+          '密码是重复的短片段，请使用更随机的组合';
     case MasterPasswordIssue.sequentialRun:
-      return '密码是明显的连续升序或降序，请换一个更随机的密码';
+      return l?.security_policy_sequential_run ??
+          '密码是明显的连续升序或降序，请换一个更随机的密码';
     case MasterPasswordIssue.keyboardWalk:
-      return '密码是常见的键盘走位序列，请换一个更随机的密码';
+      return l?.security_policy_keyboard_walk ??
+          '密码是常见的键盘走位序列，请换一个更随机的密码';
     case MasterPasswordIssue.shortDigitsOnly:
-      return '纯数字密码太短，容易被猜中；请加入字母或使用生成器';
+      return l?.security_policy_short_digits_only ??
+          '纯数字密码太短，容易被猜中；请加入字母或使用生成器';
     case MasterPasswordIssue.commonPassword:
-      return '密码过于常见（包括简单的变形），请换一个或使用生成器';
+      return l?.security_policy_common_password ??
+          '密码过于常见（包括简单的变形），请换一个或使用生成器';
   }
 }
 
@@ -475,7 +498,7 @@ MasterPasswordAssessment assessMasterPassword(
       policy: policy,
       strength: 0,
       band: PasswordStrengthBand.rejected,
-      strengthLabel: '不符合要求',
+      strengthLabel: gL10n?.security_strength_rejected ?? '不符合要求',
     );
   }
 
@@ -504,10 +527,11 @@ MasterPasswordAssessment assessMasterPassword(
   }
 
   final String strengthLabel = switch (band) {
-    PasswordStrengthBand.rejected => '不符合要求',
-    PasswordStrengthBand.weak => '弱',
-    PasswordStrengthBand.fair => '一般',
-    PasswordStrengthBand.strong => '强',
+    PasswordStrengthBand.rejected =>
+      gL10n?.security_strength_rejected ?? '不符合要求',
+    PasswordStrengthBand.weak => gL10n?.security_strength_weak ?? '弱',
+    PasswordStrengthBand.fair => gL10n?.security_strength_fair ?? '一般',
+    PasswordStrengthBand.strong => gL10n?.security_strength_strong ?? '强',
   };
   return MasterPasswordAssessment(
     policy: policy,

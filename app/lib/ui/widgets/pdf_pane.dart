@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import '../../l10n/l10n.dart';
 import '../theme/ds_tokens.dart';
 
 /// PDF 内置渲染适配层：pdfrx 的全部调用面收拢在本文件。
@@ -56,7 +57,7 @@ class _PdfPaneState extends State<PdfPane> {
     if (widget.data.isEmpty) {
       return Center(
         child: Text(
-          'PDF 数据为空，无法预览',
+          l10n(context).viewer_pdf_empty,
           style: TextStyle(fontSize: 14, color: DsColors.textSecondary),
         ),
       );
@@ -119,7 +120,9 @@ class _PageIndicator extends StatelessWidget {
             ],
           ),
           child: Text(
-            page == null ? '共 $total 页' : '第 $page / $total 页',
+            page == null
+                ? l10n(context).viewer_pdf_total_pages(total)
+                : l10n(context).viewer_pdf_page_indicator(page, total),
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w600,

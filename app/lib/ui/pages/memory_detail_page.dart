@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/library_controller.dart';
 import '../../data/mem_usage.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_button.dart';
 import '../ds/ds_card.dart';
 import '../theme/ds_tokens.dart';
@@ -82,7 +83,9 @@ class _MemoryDetailPageState extends ConsumerState<MemoryDetailPage> {
         ..showSnackBar(
           SnackBar(
             content: Text(
-              count > 0 ? '已清理 $count 张图片解码缓存（内存可能延后回落）' : '当前没有可清理的图片缓存',
+              count > 0
+                  ? l10n(context).memory_cache_cleared(count)
+                  : l10n(context).memory_cache_none,
             ),
           ),
         );
@@ -97,13 +100,13 @@ class _MemoryDetailPageState extends ConsumerState<MemoryDetailPage> {
     final ({String value, String unit}) big = splitMemBytes(_mem.rssBytes);
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          '运行内存',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+        title: Text(
+          l10n(context).memory_card_title,
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
         ),
         actions: [
           IconButton(
-            tooltip: '重新测量',
+            tooltip: l10n(context).memory_detail_refresh_tooltip,
             onPressed: _refresh,
             icon: const Icon(Icons.refresh_rounded),
           ),
@@ -126,7 +129,7 @@ class _MemoryDetailPageState extends ConsumerState<MemoryDetailPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Text(
-                    '总计 · 常驻内存（RSS）',
+                    l10n(context).memory_rss_total_label,
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
@@ -173,19 +176,25 @@ class _MemoryDetailPageState extends ConsumerState<MemoryDetailPage> {
                       if (split) ...<Widget>[
                         _dot(DsColors.primary),
                         Text(
-                          '私有 ${formatMemBytes(_mem.privateBytes ?? 0)}',
+                          l10n(context).memory_legend_private(
+                            formatMemBytes(_mem.privateBytes ?? 0),
+                          ),
                           style: _legendStyle,
                         ),
                         const SizedBox(width: DsSpace.md),
                         _dot(DsColors.primary.withValues(alpha: 0.32)),
                         Text(
-                          '共享 ${formatMemBytes(_mem.sharedBytes ?? 0)}',
+                          l10n(context).memory_legend_shared(
+                            formatMemBytes(_mem.sharedBytes ?? 0),
+                          ),
                           style: _legendStyle,
                         ),
                       ] else ...<Widget>[
                         _dot(DsColors.primary),
                         Text(
-                          '应用 ${formatMemBytes(_mem.rssBytes)}',
+                          l10n(context).memory_legend_app(
+                            formatMemBytes(_mem.rssBytes),
+                          ),
                           style: _legendStyle,
                         ),
                       ],
@@ -194,8 +203,8 @@ class _MemoryDetailPageState extends ConsumerState<MemoryDetailPage> {
                   const SizedBox(height: 10),
                   Text(
                     split
-                        ? '条长为常驻内存总量，按私有 / 共享拆分。私有页只属于本进程；共享页与 Flutter 引擎、系统库共用，清不掉也不该清。'
-                        : '本机型当前不允许读取 /proc/self/smaps_rollup 明细，因此只显示 RSS 总量，不做拆分估算。',
+                        ? l10n(context).memory_legend_hint_split
+                        : l10n(context).memory_legend_hint_plain,
                     style: TextStyle(
                       fontSize: 11.5,
                       color: DsColors.textSecondary,
@@ -207,93 +216,97 @@ class _MemoryDetailPageState extends ConsumerState<MemoryDetailPage> {
             ),
             const SizedBox(height: DsSpace.xl),
             DsSection(
-              title: '内存构成',
-              caption: split ? 'smaps_rollup 实测' : '明细不可读',
+              title: l10n(context).memory_section_composition,
+              caption: split
+                  ? l10n(context).memory_caption_measured
+                  : l10n(context).memory_caption_unreadable,
               children: <Widget>[
                 if (split) ...<Widget>[
                   _MemRow(
-                    label: '私有内存',
+                    label: l10n(context).memory_row_private,
                     bytes: _mem.privateBytes ?? 0,
                     rss: _mem.rssBytes,
-                    note: '仅本进程可用的页（Private_Clean + Private_Dirty）',
+                    note: l10n(context).memory_note_private,
                   ),
                   _MemRow(
-                    label: '共享内存',
+                    label: l10n(context).memory_row_shared,
                     bytes: _mem.sharedBytes ?? 0,
                     rss: _mem.rssBytes,
-                    note: '与系统及 Flutter 引擎共享的页（Shared_Clean + Shared_Dirty）',
+                    note: l10n(context).memory_note_shared,
                   ),
                   _MemRow(
-                    label: '按比例实际占用（PSS）',
+                    label: l10n(context).memory_row_pss,
                     bytes: _mem.pssBytes ?? 0,
                     rss: _mem.rssBytes,
-                    note: '共享页按共享进程数均摊，更接近系统眼里的“应用占用”',
+                    note: l10n(context).memory_note_pss,
                   ),
                 ] else
                   _MemRow(
-                    label: '常驻内存（RSS）',
+                    label: l10n(context).memory_row_rss,
                     bytes: _mem.rssBytes,
                     rss: _mem.rssBytes,
-                    note: '当前系统不允许读取 /proc 明细',
+                    note: l10n(context).memory_note_rss,
                   ),
               ],
             ),
             const SizedBox(height: DsSpace.xl),
             DsSection(
-              title: '进程概况',
+              title: l10n(context).memory_section_process,
               children: <Widget>[
                 _MemRow(
-                  label: '当前占用',
+                  label: l10n(context).memory_row_current,
                   bytes: _mem.rssBytes,
                   rss: _mem.rssBytes,
-                  note: 'ProcessInfo.currentRss（RSS）',
+                  note: l10n(context).memory_note_current,
                 ),
                 _MemRow(
-                  label: '峰值占用',
+                  label: l10n(context).memory_row_peak,
                   bytes: _mem.peakBytes,
                   rss: _mem.rssBytes,
-                  note: '进程启动至今最高（MaxRSS / VmHWM）',
+                  note: l10n(context).memory_note_peak,
                 ),
                 _MemRow(
-                  label: '峰值余量',
+                  label: l10n(context).memory_row_headroom,
                   bytes: _mem.peakHeadroomBytes,
                   rss: _mem.rssBytes,
-                  note: '峰值与当前 RSS 的差值',
+                  note: l10n(context).memory_note_headroom,
                 ),
               ],
             ),
             const SizedBox(height: DsSpace.xl),
             DsSection(
-              title: '运行时缓存',
+              title: l10n(context).memory_section_cache,
               children: <Widget>[
                 _MemRow(
-                  label: '图片解码缓存',
+                  label: l10n(context).memory_row_image_cache,
                   bytes: _mem.imageCacheBytes,
                   rss: _mem.rssBytes,
                   note: _mem.imageCacheCount == 0
-                      ? '暂无（Flutter ImageCache 当前 0 张）'
-                      : '${_mem.imageCacheCount} 张 · 可用下方按钮清理',
+                      ? l10n(context).memory_note_cache_empty
+                      : l10n(context).memory_note_cache_count(
+                          _mem.imageCacheCount,
+                        ),
                 ),
                 _MemRow(
-                  label: '缩略图内存 LRU',
+                  label: l10n(context).memory_row_thumb_cache,
                   bytes: _mem.thumbCacheBytes,
                   rss: _mem.rssBytes,
-                  note: '密盾加密缩略图内存缓存（上限 32 MB）；离开图库后可重新加载',
+                  note: l10n(context).memory_note_thumb_cache,
                 ),
               ],
             ),
             const SizedBox(height: DsSpace.lg),
             DsButton(
-              label: _releasing ? '清理中…' : '释放图片缓存',
+              label: _releasing
+                  ? l10n(context).memory_cache_releasing
+                  : l10n(context).memory_release_cache_btn,
               icon: Icons.cleaning_services_outlined,
               tone: DsButtonTone.tonal,
               onPressed: _releasing ? null : _releaseImageCache,
             ),
             const SizedBox(height: DsSpace.md),
             Text(
-              'RSS 包含 Flutter 引擎、图形库等公共映射，通常比系统设置里显示的“应用占用”偏大；'
-              'PSS 把共享页按比例均摊，更接近实际占用。内存明细每 3 秒自动刷新，也可下拉重测。'
-              '清理图片缓存只影响解码后的位图，不会删除缩略图密文或图库数据。',
+              l10n(context).memory_detail_footnote,
               style: TextStyle(
                 fontSize: 11.5,
                 color: DsColors.textTertiary,

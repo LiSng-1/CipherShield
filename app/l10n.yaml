@@ -1,0 +1,9 @@
+# 国际化（gen-l10n）配置：flutter gen-l10n 按此生成 AppLocalizations。
+# 模板语言为中文（现有字符串均为中文），英文为 app_en.arb。
+# nullable-getter: false → AppLocalizations 查找约定为非空（UI 统一走 lib/l10n/l10n.dart
+# 的 l10n(context) 入口，见 docs/20-i18n-规范.md）。
+arb-dir: lib/l10n
+template-arb-file: app_zh.arb
+output-localization-file: app_localizations.dart
+output-dir: lib/l10n/generated
+nullable-getter: false

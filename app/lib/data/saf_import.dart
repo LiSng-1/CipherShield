@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../bridge/saf_bridge.dart';
+import '../l10n/l10n.dart';
 import 'import_service.dart';
 import 'import_progress.dart';
 import 'models.dart';
@@ -42,7 +43,8 @@ Future<ImportOutcome> importSafTree({
         // 清单存在但没有任何有效校验条目：不能退化成“无清单”而跳过 SHA-256 校验。
         manifestInvalid = true;
         out.errors.add(
-          'manifest.sha256 为空或无法解析：已隔离全部文件，未导入任何内容',
+          gL10n?.data_import_manifest_empty ??
+              'manifest.sha256 为空或无法解析：已隔离全部文件，未导入任何内容',
         );
       }
     } catch (e) {
@@ -50,7 +52,8 @@ Future<ImportOutcome> importSafTree({
       manifestInvalid = true;
       manifest = <String, String>{};
       out.errors.add(
-        'manifest.sha256 读取或解析失败（$e）：已隔离全部文件，未导入任何内容',
+        gL10n?.data_import_manifest_failed(e) ??
+            'manifest.sha256 读取或解析失败（$e）：已隔离全部文件，未导入任何内容',
       );
     }
   }

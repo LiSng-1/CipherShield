@@ -2,6 +2,8 @@
 /// 绝不重新排序。纯 Dart 逻辑，方便单元测试。
 library;
 
+import '../../l10n/l10n.dart';
+
 /// 一个日期分组：覆盖 [start, end) 的原始（已排序）下标区间。
 class TimelineDaySection {
   const TimelineDaySection({
@@ -44,9 +46,12 @@ String timelineDayLabel(int takenAtMs, {DateTime? now}) {
     ref.month,
     ref.day,
   ).difference(DateTime.utc(local.year, local.month, local.day)).inDays;
-  if (dayDiff == 0) return '今天';
-  if (dayDiff == 1) return '昨天';
-  return '${local.month}月${local.day}日';
+  // 无 BuildContext 的纯函数：走 gL10n 模式（未同步时回退模板中文，
+  // 兜底原文与 arb 中文值逐字一致；单测不构建 App，恒走兜底）。
+  if (dayDiff == 0) return gL10n?.home_timeline_today ?? '今天';
+  if (dayDiff == 1) return gL10n?.home_timeline_yesterday ?? '昨天';
+  return gL10n?.timeline_date(local.day, local.month) ??
+      '${local.month}月${local.day}日';
 }
 
 /// 按「年 → 日」切分 [takenAtMs]（必须已是 C5 排序后的顺序）。

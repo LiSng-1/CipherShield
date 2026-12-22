@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as g;
 
+import '../../l10n/l10n.dart';
 import '../theme/ds_tokens.dart';
 import 'ds_card.dart';
 
@@ -65,14 +66,15 @@ class DsEmptyState extends StatelessWidget {
 class DsSearchField extends StatelessWidget {
   const DsSearchField({
     super.key,
-    this.hint = '搜索',
+    this.hint,
     this.controller,
     this.onChanged,
     this.readOnly = false,
     this.onTap,
   });
 
-  final String hint;
+  /// 输入提示；null 时回退通用「搜索」（common_search）。
+  final String? hint;
   final TextEditingController? controller;
   final ValueChanged<String>? onChanged;
   final bool readOnly;
@@ -83,7 +85,7 @@ class DsSearchField extends StatelessWidget {
     return g.GlassTextField(
       controller: controller,
       onChanged: onChanged,
-      placeholder: hint,
+      placeholder: hint ?? l10n(context).common_search,
       readOnly: readOnly,
       prefixIcon: const Icon(Icons.search_rounded, size: 20),
     );

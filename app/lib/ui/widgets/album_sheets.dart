@@ -4,6 +4,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as g;
 
 import '../../data/library_controller.dart';
 import '../../data/models.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_button.dart';
 import '../ds/ds_card.dart';
 import '../ds/ds_list_tile.dart';
@@ -16,7 +17,7 @@ Future<String?> showTextPromptDialog(
   required String title,
   String initial = '',
   String hint = '',
-  String confirmLabel = '保存',
+  String? confirmLabel,
 }) async {
   final String? result = await showDialog<String>(
     context: context,
@@ -24,7 +25,7 @@ Future<String?> showTextPromptDialog(
       title: title,
       initial: initial,
       hint: hint,
-      confirmLabel: confirmLabel,
+      confirmLabel: confirmLabel ?? l10n(context).common_save,
     ),
   );
   final String trimmed = result?.trim() ?? '';
@@ -77,7 +78,7 @@ class _TextPromptDialogState extends State<_TextPromptDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(l10n(context).common_cancel),
         ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(_ctrl.text),
@@ -99,9 +100,9 @@ Future<Album?> showCreateAlbumDialog(
 }) async {
   final String? name = await showTextPromptDialog(
     context,
-    title: '新建相簿',
-    hint: '相簿名称',
-    confirmLabel: '创建',
+    title: l10n(context).album_create,
+    hint: l10n(context).album_name_hint,
+    confirmLabel: l10n(context).album_create_action,
   );
   if (name == null) return null;
   final Album album = await ref
@@ -118,9 +119,9 @@ Future<void> showRenameAlbumDialog(
 ) async {
   final String? name = await showTextPromptDialog(
     context,
-    title: '重命名相簿',
+    title: l10n(context).album_rename_title,
     initial: album.name,
-    hint: '相簿名称',
+    hint: l10n(context).album_name_hint,
   );
   if (name == null) return;
   await ref.read(libraryProvider.notifier).renameAlbum(album.id, name);
@@ -173,8 +174,8 @@ Future<void> showMoveToAlbumSheet(
                 padding: const EdgeInsets.symmetric(horizontal: DsSpace.sm),
                 child: Row(
                   children: [
-                    const Text(
-                      '添加到相簿',
+                    Text(
+                      l10n(ctx).album_add_to_title,
                       style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w700,
@@ -182,7 +183,7 @@ Future<void> showMoveToAlbumSheet(
                     ),
                     const Spacer(),
                     Text(
-                      '已选 ${entries.length} 项',
+                      l10n(ctx).album_selected_count(entries.length),
                       style: TextStyle(
                         fontSize: 12.5,
                         color: DsColors.textSecondary,
@@ -202,19 +203,25 @@ Future<void> showMoveToAlbumSheet(
                         autocorrect: false,
                         enableSuggestions: false,
                         onChanged: (_) => setSheetState(() {}),
-                        placeholder: '输入新相簿名，立即建册并移入',
+                        placeholder: l10n(ctx).album_new_name_hint,
                       ),
                     ),
                     const SizedBox(width: DsSpace.sm),
                     DsButton(
-                      label: '新建并移入',
+                      label: l10n(ctx).album_create_and_move,
                       expand: false,
                       onPressed: ctrl.text.trim().isEmpty
                           ? null
                           : () async {
                               final String name = ctrl.text.trim();
                               await ctl.moveEntriesToNewAlbum(name, ids);
-                              await closeWith('已新建「$name」并移入 ${ids.length} 项');
+                              if (!ctx.mounted) return;
+                              await closeWith(
+                                l10n(ctx).album_created_moved_snack(
+                                  ids.length,
+                                  name,
+                                ),
+                              );
                             },
                     ),
                   ],
@@ -231,11 +238,17 @@ Future<void> showMoveToAlbumSheet(
                           DsListTile(
                             icon: Icons.photo_album_outlined,
                             title: a.name,
-                            subtitle:
-                                '${lib.active.where((e) => e.albumIds.contains(a.id)).length} 项',
+                            subtitle: l10n(ctx).album_item_count(
+                              lib.active
+                                  .where((e) => e.albumIds.contains(a.id))
+                                  .length,
+                            ),
                             onTap: () async {
                               await ctl.addToAlbum(a.id, ids);
-                              await closeWith('已移入「${a.name}」');
+                              if (!ctx.mounted) return;
+                              await closeWith(
+                                l10n(ctx).album_moved_into_snack(a.name),
+                              );
                             },
                           ),
                       if (current != null)
@@ -243,19 +256,24 @@ Future<void> showMoveToAlbumSheet(
                           icon: Icons.remove_circle_outline_rounded,
                           iconColor: DsColors.danger,
                           iconBg: DsColors.dangerSoft,
-                          title: '从「${current.name}」移除',
-                          subtitle: '只移出本相簿，不删除内容',
+                          title: l10n(ctx)
+                              .album_remove_from_named(current.name),
+                          subtitle: l10n(ctx).album_remove_from_named_subtitle,
                           showChevron: false,
                           onTap: () async {
                             await ctl.removeFromAlbum(current.id, ids);
-                            await closeWith('已从「${current.name}」移除');
+                            if (!ctx.mounted) return;
+                            await closeWith(
+                              l10n(ctx)
+                                  .album_removed_from_named_snack(current.name),
+                            );
                           },
                         ),
                       if (albums.isEmpty && current == null)
                         Padding(
                           padding: EdgeInsets.all(DsSpace.lg),
                           child: Text(
-                            '还没有相簿，输入名称即可创建第一个相簿。',
+                            l10n(ctx).album_move_sheet_empty,
                             style: TextStyle(
                               fontSize: 13,
                               color: DsColors.textSecondary,
@@ -284,17 +302,19 @@ Future<bool> confirmDeleteAlbum(
   final bool? ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: const Text('删除相簿？'),
-      content: Text('将删除相簿「${album.name}」；册内 $count 项内容不会被删除，只解除与相簿的关联。'),
+      title: Text(l10n(ctx).album_delete_confirm_title),
+      content: Text(
+        l10n(ctx).album_delete_confirm_message(count, album.name),
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(ctx).pop(false),
-          child: const Text('取消'),
+          child: Text(l10n(ctx).common_cancel),
         ),
         TextButton(
           onPressed: () => Navigator.of(ctx).pop(true),
           child: Text(
-            '删除相簿',
+            l10n(ctx).album_delete,
             style: TextStyle(
               color: DsColors.danger,
               fontWeight: FontWeight.w700,

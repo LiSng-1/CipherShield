@@ -3,7 +3,10 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
+import '../../data/app_settings.dart';
+import '../../data/settings_provider.dart';
 import '../../data/vault_controller.dart';
+import '../../l10n/l10n.dart';
 import '../../security/hardware_key_store.dart';
 import '../../security/ime_guard.dart';
 import '../../security/password_generator.dart';
@@ -80,12 +83,15 @@ class _SetupPageState extends ConsumerState<SetupPage> {
         _pw.text = p;
         _pw2.text = p;
         _generatedPw = p;
-        _generatorNotice =
-            '已生成并填入 $kGeneratedPasswordLength 位随机密码（内容已隐藏）；请先复制保存，离开后无法再次查看。';
+        _generatorNotice = l10n(context).setup_generator_filled_notice(
+          kGeneratedPasswordLength,
+        );
       });
     } catch (_) {
       // 不降级返回不合规样本；保留上一次成功生成值（如有），仅提示重试。
-      setState(() => _generatorNotice = '生成失败，请重试或手动输入强密码');
+      setState(
+        () => _generatorNotice = l10n(context).setup_generator_failed_notice,
+      );
     }
   }
 
@@ -96,10 +102,14 @@ class _SetupPageState extends ConsumerState<SetupPage> {
     try {
       await Clipboard.setData(ClipboardData(text: p));
       if (!mounted) return;
-      setState(() => _generatorNotice = '已复制到剪贴板；可能被其他应用或输入法读取，使用后请尽快清除剪贴板。');
+      setState(() {
+        _generatorNotice = l10n(context).setup_copy_done_notice;
+      });
     } catch (_) {
       if (!mounted) return;
-      setState(() => _generatorNotice = '复制失败，请重试；复制成功前请勿继续');
+      setState(() {
+        _generatorNotice = l10n(context).setup_copy_failed_notice;
+      });
     }
   }
 
@@ -128,9 +138,12 @@ class _SetupPageState extends ConsumerState<SetupPage> {
       if (!mounted) return;
       // 展示控制器给出的友好文案（硬件/策略/写盘失败），不直接拼接底层异常。
       final String message =
-          ref.read(vaultControllerProvider).lastError ?? '请重试';
+          ref.read(vaultControllerProvider).lastError ??
+              l10n(context).setup_create_failed_fallback;
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('创建失败：$message')));
+          .showSnackBar(
+            SnackBar(content: Text(l10n(context).setup_create_failed(message))),
+          );
     } finally {
       if (mounted) setState(() => _creating = false);
     }
@@ -142,6 +155,14 @@ class _SetupPageState extends ConsumerState<SetupPage> {
     } else {
       setState(() => _step--);
     }
+  }
+
+  /// 首屏语言切换（docs/20 i18n）：点选即持久化 localeCode，MaterialApp
+  /// locale 随 settingsProvider 变化重建，文案即时切换（''=跟随系统）。
+  void _setLocale(String code) {
+    ref.read(settingsProvider.notifier).set(
+      (AppSettings s) => s.localeCode = AppSettings.normalizeLocaleCode(code),
+    );
   }
 
   @override
@@ -170,7 +191,7 @@ class _SetupPageState extends ConsumerState<SetupPage> {
                   ),
                   const Spacer(),
                   Text(
-                    '步骤 ${_step + 1} / 3',
+                    l10n(context).setup_step_indicator(_step + 1),
                     style: TextStyle(
                       fontSize: 12.5,
                       color: DsColors.textSecondary,
@@ -205,7 +226,9 @@ class _SetupPageState extends ConsumerState<SetupPage> {
                 DsSpace.xl,
               ),
               child: DsButton(
-                label: _step == 2 ? '完成创建' : '下一步',
+                label: _step == 2
+                    ? l10n(context).setup_finish_button
+                    : l10n(context).setup_next_button,
                 loading: _creating,
                 onPressed: canNext && !_creating ? _next : null,
               ),
@@ -225,17 +248,53 @@ class _SetupPageState extends ConsumerState<SetupPage> {
     final bool mismatch =
         p.isNotEmpty && _pw2.text.isNotEmpty && p != _pw2.text;
     final bool hasGenerated = _generatedPw != null && p == _generatedPw;
+    // 首屏语言切换高亮（docs/20）：显式选择用 localeCode，否则按当前生效
+    // locale（跟随系统时即系统语言）高亮。
+    final String savedLocale = ref.watch(settingsProvider).localeCode;
+    final String effectiveLocale = savedLocale.isNotEmpty
+        ? savedLocale
+        : Localizations.localeOf(context).languageCode;
     return Column(
       key: const ValueKey('pw'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          '设置主密码',
-          style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+        // 首次使用语言选择：设置密码页顶部即可切换，点选即持久化（docs/20）。
+        // 用 Wrap 而非 Row：窄屏 + 系统大字体（320×568 @2.0）下自动换行不溢出。
+        Padding(
+          padding: const EdgeInsets.only(bottom: DsSpace.sm),
+          child: Wrap(
+            spacing: DsSpace.xs,
+            runSpacing: DsSpace.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                l10n(context).setup_language_label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: DsColors.textSecondary,
+                ),
+              ),
+              DsFilterChip(
+                label: l10n(context).settings_language_zh,
+                selected: effectiveLocale == 'zh',
+                onTap: () => _setLocale('zh'),
+              ),
+              DsFilterChip(
+                label: l10n(context).settings_language_en,
+                selected: effectiveLocale == 'en',
+                onTap: () => _setLocale('en'),
+              ),
+            ],
+          ),
+        ),
+        Text(
+          l10n(context).setup_title,
+          style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: DsSpace.sm),
         Text(
-          '主密码是解密的唯一根。忘记密码将无法找回数据，只能通过恢复密钥恢复。',
+          l10n(context).setup_password_intro,
           style: TextStyle(
             fontSize: 13,
             color: DsColors.textSecondary,
@@ -247,7 +306,7 @@ class _SetupPageState extends ConsumerState<SetupPage> {
           child: SecretField(
             key: const ValueKey('secret.setup.pw'),
             controller: _pw,
-            hint: '主密码（至少 $kMinMasterPasswordLength 位，避免常见口令和简单模式）',
+            hint: l10n(context).setup_password_hint(kMinMasterPasswordLength),
             onChanged: (_) => _onPwChanged(),
           ),
         ),
@@ -289,7 +348,7 @@ class _SetupPageState extends ConsumerState<SetupPage> {
           child: SecretField(
             key: const ValueKey('secret.setup.pw2'),
             controller: _pw2,
-            hint: '再次输入主密码',
+            hint: l10n(context).setup_confirm_password_hint,
             textInputAction: TextInputAction.done,
             onChanged: (_) => _onPwChanged(),
           ),
@@ -300,7 +359,7 @@ class _SetupPageState extends ConsumerState<SetupPage> {
             child: Padding(
               padding: const EdgeInsets.only(top: DsSpace.sm),
               child: Text(
-                '两次输入的主密码不一致',
+                l10n(context).setup_mismatch_error,
                 key: const ValueKey('setup.match.error'),
                 softWrap: true,
                 style: TextStyle(
@@ -321,13 +380,13 @@ class _SetupPageState extends ConsumerState<SetupPage> {
       key: const ValueKey('rk'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          '保存恢复密钥',
-          style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+        Text(
+          l10n(context).setup_recovery_title,
+          style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: DsSpace.sm),
         Text(
-          '恢复密钥只展示这一次。它是忘记主密码后找回数据的唯一方式，请抄写并离线保存。',
+          l10n(context).setup_recovery_intro,
           style: TextStyle(
             fontSize: 13,
             color: DsColors.textSecondary,
@@ -362,8 +421,11 @@ class _SetupPageState extends ConsumerState<SetupPage> {
                 onChanged: (v) => setState(() => _savedRecovery = v ?? false),
                 activeColor: DsColors.primary,
               ),
-              const Expanded(
-                child: Text('我已抄写并妥善保存恢复密钥', style: TextStyle(fontSize: 14.5)),
+              Expanded(
+                child: Text(
+                  l10n(context).setup_recovery_saved_confirm,
+                  style: const TextStyle(fontSize: 14.5),
+                ),
               ),
             ],
           ),
@@ -455,13 +517,13 @@ class _SetupPageState extends ConsumerState<SetupPage> {
       key: const ValueKey('tier'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          '密钥派生强度',
-          style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+        Text(
+          l10n(context).setup_kdf_title,
+          style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: DsSpace.sm),
         Text(
-          'Argon2id 让离线爆破成本尽可能高；设备首次创建时会自动校准耗时。',
+          l10n(context).setup_kdf_intro,
           style: TextStyle(
             fontSize: 13,
             color: DsColors.textSecondary,
@@ -471,15 +533,15 @@ class _SetupPageState extends ConsumerState<SetupPage> {
         const SizedBox(height: DsSpace.xxl),
         tierCard(
           value: 0,
-          title: '标准档（推荐）',
-          desc: 'Argon2id · 256 MiB · t=4 · p=2，解锁约 1–2 秒',
-          tag: '推荐',
+          title: l10n(context).setup_kdf_standard_title,
+          desc: l10n(context).setup_kdf_standard_desc,
+          tag: l10n(context).setup_kdf_standard_tag,
         ),
         const SizedBox(height: DsSpace.md),
         tierCard(
           value: 1,
-          title: '低配档',
-          desc: 'Argon2id · 32 MiB · t=3 · p=1，低内存设备可选，抗爆破能力较弱',
+          title: l10n(context).setup_kdf_low_title,
+          desc: l10n(context).setup_kdf_low_desc,
         ),
         // Step 4：仅硬件绑定可用（Android 生产 / 注入 fake 的测试）时展示；
         // 桌面/既有测试默认 Unsupported → 不出现，既有 finder 不变。
@@ -501,17 +563,16 @@ class _SetupPageState extends ConsumerState<SetupPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        '本机硬件绑定',
-                        style: TextStyle(
+                      Text(
+                        l10n(context).setup_hardware_binding_title,
+                        style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '创建时自动用 Android Keystore 保护主密钥；换机、卸载重装或清除应用数据后，'
-                        '主密码不再可用，需用恢复密钥重置主密码。',
+                        l10n(context).setup_hardware_binding_desc,
                         style: TextStyle(
                           fontSize: 12.5,
                           color: DsColors.textSecondary,

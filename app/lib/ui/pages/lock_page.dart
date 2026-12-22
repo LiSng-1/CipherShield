@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app.dart';
 import '../../bridge/security_posture_bridge.dart';
 import '../../data/vault_controller.dart';
+import '../../l10n/l10n.dart';
 import '../../security/ime_guard.dart';
 import '../../security/unlock_throttle.dart';
 import '../ds/ds_button.dart';
@@ -159,7 +160,9 @@ class _LockPageState extends ConsumerState<LockPage>
         _retryAt = null;
       }
       // 错误文案直接使用控制器的完整引导（硬件缺失/不匹配/不可用等），不显示底层异常。
-      setState(() => _error = failed.lastError ?? '密码错误');
+      setState(
+        () => _error = failed.lastError ?? l10n(context).lock_password_error,
+      );
       return;
     }
     // 密码已验证，离开页面前不再把明文留在输入控制器里。
@@ -176,7 +179,7 @@ class _LockPageState extends ConsumerState<LockPage>
     final int wait = _retrySeconds;
     final String? shownError = locked
         ? VaultController.kErrLocked
-        : (wait > 0 ? '请 $wait 秒后重试' : _error);
+        : (wait > 0 ? l10n(context).lock_retry_countdown(wait) : _error);
     return Scaffold(
       backgroundColor: DsColors.bg,
       body: Stack(
@@ -254,7 +257,7 @@ class _LockPageState extends ConsumerState<LockPage>
                                 ),
                                 const SizedBox(width: 4),
                                 Text(
-                                  '仅本机',
+                                  l10n(context).lock_local_only_badge,
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w600,
@@ -296,7 +299,9 @@ class _LockPageState extends ConsumerState<LockPage>
                       ),
                       const SizedBox(height: DsSpace.xl),
                       Text(
-                        locked ? '账户已锁定' : '欢迎回来',
+                        locked
+                            ? l10n(context).lock_locked_title
+                            : l10n(context).lock_welcome_title,
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 30,
@@ -308,8 +313,8 @@ class _LockPageState extends ConsumerState<LockPage>
                       const SizedBox(height: DsSpace.sm),
                       Text(
                         locked
-                            ? '尝试次数过多，账户已锁定；请用恢复密钥重置主密码后重新解锁。数据未被删除。'
-                            : '输入主密码，解锁你的本地加密保险箱',
+                            ? l10n(context).lock_locked_subtitle
+                            : l10n(context).lock_subtitle,
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 13.5,
@@ -358,7 +363,7 @@ class _LockPageState extends ConsumerState<LockPage>
                                 ),
                                 const SizedBox(width: 6),
                                 Text(
-                                  '输入主密码',
+                                  l10n(context).lock_password_card_title,
                                   style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w700,
@@ -373,7 +378,7 @@ class _LockPageState extends ConsumerState<LockPage>
                                 key: const ValueKey('secret.lock'),
                                 controller: _ctrl,
                                 // 失败锁定态输入仍保持可用（delete/duress 逃生路径）。
-                                hint: '请输入主密码',
+                                hint: l10n(context).lock_password_hint,
                                 // 选择/复制菜单由 SecretField 默认按 obscure 关闭。
                                 focusNode: _focus,
                                 textInputAction: TextInputAction.done,
@@ -410,7 +415,7 @@ class _LockPageState extends ConsumerState<LockPage>
                       ),
                       const SizedBox(height: DsSpace.lg),
                       DsButton(
-                        label: '解锁',
+                        label: l10n(context).lock_unlock_button,
                         icon: Icons.lock_open_rounded,
                         loading: busy,
                         // 锁定态也允许提交（delete/duress 逃生）；普通密码由 controller
@@ -422,7 +427,7 @@ class _LockPageState extends ConsumerState<LockPage>
                         // 锁定态：恢复密钥是唯一入口，升级为主按钮并加引导文案。
                         DsButton(
                           key: const ValueKey('lock.recover'),
-                          label: '用恢复密钥恢复并重置',
+                          label: l10n(context).lock_recover_reset_button,
                           icon: Icons.key_rounded,
                           loading: busy,
                           onPressed: () => ref
@@ -432,7 +437,7 @@ class _LockPageState extends ConsumerState<LockPage>
                         const SizedBox(height: DsSpace.xs),
                         Center(
                           child: Text(
-                            '恢复密钥重置主密码后可立即重新解锁，数据不受影响',
+                            l10n(context).lock_recover_reset_hint,
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 12,
@@ -450,7 +455,7 @@ class _LockPageState extends ConsumerState<LockPage>
                                       .read(stageProvider.notifier)
                                       .go(AppStage.recovery),
                             icon: const Icon(Icons.key_rounded, size: 17),
-                            label: const Text('用恢复密钥恢复'),
+                            label: Text(l10n(context).lock_recover_button),
                             style: TextButton.styleFrom(
                               foregroundColor: DsColors.primary,
                               padding: const EdgeInsets.symmetric(
@@ -476,7 +481,7 @@ class _LockPageState extends ConsumerState<LockPage>
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
-                              'AES-256-GCM · Argon2id · 数据仅保存在本机',
+                              l10n(context).lock_footer_trust,
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 11.5,

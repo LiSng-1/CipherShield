@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/security_posture_bridge.dart';
+import '../../l10n/l10n.dart';
 import '../theme/ds_tokens.dart';
 
 /// 密码输入页（锁屏）的 root 风险提示。
@@ -42,7 +43,7 @@ class RootRiskNotice extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Text(
-                    '检测到设备可能存在 root 风险',
+                    l10n(context).lock_root_warning_title,
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -51,9 +52,7 @@ class RootRiskNotice extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    '发现 su / Magisk / test-keys 等特征。检测结果仅供参考，'
-                    '不保证 100% 准确，可能误报或漏报。Root 设备可能降低本机防护效果，'
-                    '请确认设备可信后再输入主密码。',
+                    l10n(context).lock_root_warning_desc,
                     style: TextStyle(
                       fontSize: 12,
                       height: 1.45,
@@ -70,11 +69,11 @@ class RootRiskNotice extends StatelessWidget {
 
     final String text;
     if (p == null) {
-      text = '设备环境检测中…检测结果仅供参考，不保证 100% 准确。';
+      text = l10n(context).lock_root_checking;
     } else if (!p.available) {
-      text = '安全提示：暂时无法确认设备环境；检测结果仅供参考，不保证 100% 准确。';
+      text = l10n(context).lock_root_unavailable;
     } else {
-      text = '安全提示：未发现 root 迹象；检测结果仅供参考，不保证 100% 准确，可能漏报。';
+      text = l10n(context).lock_root_none_found;
     }
     return Text(
       text,

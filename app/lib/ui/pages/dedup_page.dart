@@ -5,6 +5,7 @@ import '../../data/library_controller.dart';
 import '../../data/media_actions.dart';
 import '../../data/models.dart';
 import '../../data/settings_provider.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_button.dart';
 import '../ds/ds_card.dart';
 import '../ds/ds_misc.dart';
@@ -209,28 +210,32 @@ class _DedupPageState extends ConsumerState<DedupPage> {
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
     final NavigatorState nav = Navigator.of(context);
     final String strategy = _mode == 0
-        ? '· 完全重复：保留最早拍摄/导入时间的条目，时间相同保留路径字典序第一个'
-            '（字节完全相同，时间最有意义）'
-        : '· 相似图片：保留分辨率最高的条目，同分辨率保留最早时间';
+        ? l10n(context).dedup_bulk_strategy_exact
+        : l10n(context).dedup_bulk_strategy_similar;
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
-        title: const Text('一键清除重复'),
+        title: Text(l10n(ctx).dedup_bulk_confirm_title),
         content: Text(
-          '将移入回收站 ${ids.length} 项（来自 $groupCount 组），每组保留 1 项：\n'
-          '$strategy\n\n'
-          '条目将移入回收站，可在回收站恢复（保留 $retentionDays 天），不会被永久删除。'
-          '${widget.albumId == null ? '' : '\n\n仅处理当前相簿范围内的条目。'}',
+          l10n(ctx).dedup_bulk_confirm_body(
+            ids.length,
+            retentionDays,
+            groupCount,
+            strategy,
+          ) +
+              (widget.albumId == null
+                  ? ''
+                  : '\n\n${l10n(ctx).dedup_bulk_confirm_album_only}'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(l10n(ctx).common_cancel),
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             child: Text(
-              '移入回收站',
+              l10n(ctx).trash_move_to,
               style: TextStyle(
                 color: DsColors.danger,
                 fontWeight: FontWeight.w700,
@@ -250,9 +255,9 @@ class _DedupPageState extends ConsumerState<DedupPage> {
     if (!mounted) return;
     messenger.showSnackBar(
       buildDsSnackBar(
-        message: '已将 ${ids.length} 项移入回收站',
+        message: l10n(context).dedup_bulk_done_snack(ids.length),
         action: SnackBarAction(
-          label: '查看回收站',
+          label: l10n(context).trash_view,
           onPressed: () => nav.push(
             MaterialPageRoute<void>(builder: (_) => const RecyclePage()),
           ),
@@ -272,9 +277,9 @@ class _DedupPageState extends ConsumerState<DedupPage> {
     setState(() => _toDelete.clear());
     messenger.showSnackBar(
       buildDsSnackBar(
-        message: '已移入回收站 ${ids.length} 项',
+        message: l10n(context).dedup_delete_done_snack(ids.length),
         action: SnackBarAction(
-          label: '查看回收站',
+          label: l10n(context).trash_view,
           onPressed: () => nav.push(
             MaterialPageRoute<void>(builder: (_) => const RecyclePage()),
           ),
@@ -321,7 +326,9 @@ class _DedupPageState extends ConsumerState<DedupPage> {
         backgroundColor: DsColors.bg,
         surfaceTintColor: Colors.transparent,
         title: Text(
-          widget.albumId == null ? '查重清理' : '相簿内查重',
+          widget.albumId == null
+              ? l10n(context).dedup_title
+              : l10n(context).dedup_album_title,
           style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
         ),
       ),
@@ -336,7 +343,7 @@ class _DedupPageState extends ConsumerState<DedupPage> {
           Row(
             children: [
               DsFilterChip(
-                label: '完全重复',
+                label: l10n(context).dedup_mode_exact,
                 selected: _mode == 0,
                 onTap: () => setState(() {
                   _mode = 0;
@@ -345,7 +352,7 @@ class _DedupPageState extends ConsumerState<DedupPage> {
               ),
               const SizedBox(width: DsSpace.sm),
               DsFilterChip(
-                label: '相似图片',
+                label: l10n(context).dedup_mode_similar,
                 selected: _mode == 1,
                 onTap: () {
                   setState(() {
@@ -359,8 +366,9 @@ class _DedupPageState extends ConsumerState<DedupPage> {
               Flexible(
                 child: Text(
                   widget.albumId == null
-                      ? '全库范围'
-                      : '相簿：${widget.albumName ?? ''}',
+                      ? l10n(context).dedup_scope_library
+                      : l10n(context)
+                            .dedup_scope_album(widget.albumName ?? ''),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 12, color: DsColors.textSecondary),
@@ -387,10 +395,8 @@ class _DedupPageState extends ConsumerState<DedupPage> {
                 Expanded(
                   child: Text(
                     _mode == 0
-                        ? '保留策略：完全重复组保留最早拍摄/导入时间的条目'
-                              '（同时间保留路径字典序第一个）。一键清除只移入回收站，可随时恢复。'
-                        : '保留策略：相似组保留分辨率最高的条目（同分辨率保留最早时间）。'
-                              '一键清除只移入回收站，可随时恢复。',
+                        ? l10n(context).dedup_strategy_exact
+                        : l10n(context).dedup_strategy_similar,
                     style: TextStyle(
                       fontSize: 12,
                       color: DsColors.textSecondary,
@@ -413,7 +419,10 @@ class _DedupPageState extends ConsumerState<DedupPage> {
                     ),
                     const SizedBox(height: DsSpace.md),
                     Text(
-                      '正在计算感知哈希 $_hashDone/$_hashTotal…',
+                      l10n(context).dedup_hash_progress(
+                        _hashDone,
+                        _hashTotal,
+                      ),
                       style: TextStyle(
                         fontSize: 12.5,
                         color: DsColors.textSecondary,
@@ -421,7 +430,7 @@ class _DedupPageState extends ConsumerState<DedupPage> {
                     ),
                     const SizedBox(height: DsSpace.xs),
                     Text(
-                      '大图库首次查重需为每张图片计算指纹，请稍候',
+                      l10n(context).dedup_hash_hint,
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 11.5,
@@ -435,12 +444,12 @@ class _DedupPageState extends ConsumerState<DedupPage> {
           else if (groups.isEmpty)
             DsEmptyState(
               icon: Icons.cleaning_services_outlined,
-              title: _mode == 0 ? '没有发现完全重复的条目' : '没有发现相似的图片',
+              title: _mode == 0
+                  ? l10n(context).dedup_empty_exact_title
+                  : l10n(context).dedup_empty_similar_title,
               message: _mode == 0
-                  ? '按文件内容 SHA-256 分组，字节完全相同的条目才会出现在这里。'
-                        '目前没有需要清理的重复内容。'
-                  : '基于感知哈希（pHash，汉明距离 ≤ 12）聚类，相似图片会归入同一组。'
-                        '目前没有需要处理的相似图片。',
+                  ? l10n(context).dedup_empty_exact_message
+                  : l10n(context).dedup_empty_similar_message,
             )
           else ...[
             Padding(
@@ -449,7 +458,7 @@ class _DedupPageState extends ConsumerState<DedupPage> {
                 bottom: DsSpace.sm,
               ),
               child: Text(
-                '发现 ${groups.length} 组，已默认勾选每组除保留项外的条目',
+                l10n(context).dedup_groups_found(groups.length),
                 style: TextStyle(fontSize: 12.5, color: DsColors.textSecondary),
               ),
             ),
@@ -464,7 +473,10 @@ class _DedupPageState extends ConsumerState<DedupPage> {
                 children: [
                   Expanded(
                     child: Text(
-                      '已选 $participating/${groups.length} 组参与一键清除',
+                      l10n(context).dedup_groups_selected(
+                        participating,
+                        groups.length,
+                      ),
                       style: TextStyle(
                         fontSize: 12.5,
                         color: DsColors.textSecondary,
@@ -479,8 +491,8 @@ class _DedupPageState extends ConsumerState<DedupPage> {
                       foregroundColor: DsColors.primary,
                     ),
                     onPressed: () => _setAllGroups(groups, true),
-                    child: const Text(
-                      '全选组',
+                    child: Text(
+                      l10n(context).dedup_select_all_groups,
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -495,8 +507,8 @@ class _DedupPageState extends ConsumerState<DedupPage> {
                       foregroundColor: DsColors.primary,
                     ),
                     onPressed: () => _setAllGroups(groups, false),
-                    child: const Text(
-                      '清空组',
+                    child: Text(
+                      l10n(context).dedup_clear_groups,
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -518,8 +530,8 @@ class _DedupPageState extends ConsumerState<DedupPage> {
                     keeperId: _keeperFor(g, id).id,
                     participating: _selectedGroups.contains(id),
                     strategyLabel: _mode == 0
-                        ? '完全重复 · 保留最早时间'
-                        : '相似图片 · 保留最高分辨率',
+                        ? l10n(context).dedup_strategy_label_exact
+                        : l10n(context).dedup_strategy_label_similar,
                     toDelete: _toDelete,
                     fmt: _fmt,
                     fmtTime: _fmtTime,
@@ -555,8 +567,8 @@ class _DedupPageState extends ConsumerState<DedupPage> {
                   Expanded(
                     child: DsButton(
                       label: bulkN == 0
-                          ? '无重复可清除'
-                          : '一键清除重复（$bulkN 项）',
+                          ? l10n(context).dedup_bulk_none
+                          : l10n(context).dedup_bulk_button(bulkN),
                       icon: Icons.cleaning_services_outlined,
                       tone: DsButtonTone.danger,
                       loading: _clearing,
@@ -568,7 +580,8 @@ class _DedupPageState extends ConsumerState<DedupPage> {
                   const SizedBox(width: DsSpace.sm),
                   Expanded(
                     child: DsButton(
-                      label: '删除所选 ${_toDelete.length} 项',
+                      label: l10n(context)
+                          .dedup_delete_selected_button(_toDelete.length),
                       icon: Icons.delete_outline_rounded,
                       tone: DsButtonTone.danger,
                       onPressed: _toDelete.isEmpty || _clearing
@@ -639,14 +652,18 @@ class _GroupCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '第 $groupNo 组 · ${items.length} 项',
+                        l10n(context)
+                            .dedup_group_header(items.length, groupNo),
                         style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                       Text(
-                        '$strategyLabel · 一键将移除 ${items.length - 1} 项',
+                        l10n(context).dedup_group_strategy_line(
+                          items.length - 1,
+                          strategyLabel,
+                        ),
                         style: TextStyle(
                           fontSize: 11.5,
                           color: DsColors.textSecondary,
@@ -779,7 +796,7 @@ class _ItemCell extends StatelessWidget {
                 Icon(Icons.check_circle_rounded, size: 14, color: DsColors.success),
                 const SizedBox(width: 4),
                 Text(
-                  '保留',
+                  l10n(context).dedup_keeper_badge,
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -804,7 +821,7 @@ class _ItemCell extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  '将移除',
+                  l10n(context).dedup_to_remove,
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -822,8 +839,8 @@ class _ItemCell extends StatelessWidget {
                 foregroundColor: DsColors.primary,
               ),
               onPressed: onSetKeeper,
-              child: const Text(
-                '保留这个',
+              child: Text(
+                l10n(context).dedup_keep_this,
                 style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
               ),
             ),

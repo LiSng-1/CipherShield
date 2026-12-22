@@ -5,6 +5,7 @@ import '../../data/library_controller.dart';
 import '../../data/models.dart';
 import '../../data/settings_provider.dart';
 import '../../data/smart_albums.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_misc.dart';
 import '../overlays/image_viewer.dart';
 import '../theme/ds_tokens.dart';
@@ -30,8 +31,14 @@ class _SmartAlbumPageState extends ConsumerState<SmartAlbumPage> {
     return '${(n / 1024 / 1024).toStringAsFixed(1)} MB';
   }
 
-  String get _label =>
-      kSmartAlbums.firstWhere((a) => a.kind == widget.kind).label;
+  /// 显示名由 UI 按 kind 取 data-io 分片的 data_smart_album_* key；
+  /// data/smart_albums.dart 的 label 常量不参与 UI 渲染（data 层无 context）。
+  String get _label => switch (widget.kind) {
+    SmartAlbumKind.recent30 => l10n(context).data_smart_album_recent30,
+    SmartAlbumKind.screenshots => l10n(context).data_smart_album_screenshots,
+    SmartAlbumKind.camera => l10n(context).data_smart_album_camera,
+    SmartAlbumKind.downloads => l10n(context).data_smart_album_downloads,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -49,7 +56,7 @@ class _SmartAlbumPageState extends ConsumerState<SmartAlbumPage> {
         backgroundColor: DsColors.bg,
         surfaceTintColor: Colors.transparent,
         title: Text(
-          '智能相簿 · $_label',
+          l10n(context).album_smart_title(_label),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
@@ -66,8 +73,8 @@ class _SmartAlbumPageState extends ConsumerState<SmartAlbumPage> {
               children: [
                 DsEmptyState(
                   icon: Icons.auto_awesome_outlined,
-                  title: '没有匹配的条目',
-                  message: '智能相簿按文件名/路径即时筛选（最近30天 / 截图 / 相机 / 下载），不需要也不占用索引。',
+                  title: l10n(context).album_smart_empty_title,
+                  message: l10n(context).album_smart_empty_message,
                 ),
               ],
             )
@@ -87,7 +94,10 @@ class _SmartAlbumPageState extends ConsumerState<SmartAlbumPage> {
                   child: Row(
                     children: [
                       Text(
-                        '${items.length} 项 · ${_fmtBytes(totalBytes)}',
+                        l10n(context).album_stats_line(
+                          items.length,
+                          _fmtBytes(totalBytes),
+                        ),
                         style: TextStyle(
                           fontSize: 12.5,
                           color: DsColors.textSecondary,
@@ -95,7 +105,7 @@ class _SmartAlbumPageState extends ConsumerState<SmartAlbumPage> {
                       ),
                       const Spacer(),
                       Text(
-                        '即时筛选 · 不写入索引 · 不可管理',
+                        l10n(context).album_smart_badge,
                         style: TextStyle(
                           fontSize: 11.5,
                           color: DsColors.textTertiary,

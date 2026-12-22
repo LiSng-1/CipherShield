@@ -16,6 +16,7 @@ import '../../data/models.dart';
 import '../../data/playback_resume.dart';
 import '../../data/settings_provider.dart';
 import '../../data/video_playback_options.dart';
+import '../../l10n/l10n.dart';
 import '../../security/privacy_signal.dart';
 import '../ds/ds_misc.dart';
 import '../scrub_session.dart';
@@ -385,17 +386,17 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     final double current = ref.read(settingsProvider).defaultPlaybackSpeed;
     await showSettingOptionsSheet(
       context: context,
-      title: '播放速度',
-      description: '立即应用到当前视频，并作为之后打开视频的默认速度。长按倍速松手后也恢复到此速度。',
+      title: l10n(context).video_speed_title,
+      description: l10n(context).video_speed_description,
       current: current.toString(),
-      options: const <SettingOption>[
-        SettingOption('0.5', '0.5x', subtitle: '慢放'),
-        SettingOption('0.75', '0.75x'),
-        SettingOption('1.0', '1.0x', subtitle: '正常'),
-        SettingOption('1.25', '1.25x'),
-        SettingOption('1.5', '1.5x'),
-        SettingOption('2.0', '2.0x'),
-        SettingOption('3.0', '3.0x', subtitle: '快速浏览'),
+      options: <SettingOption>[
+        SettingOption('0.5', '0.5x', subtitle: l10n(context).video_speed_slow),
+        const SettingOption('0.75', '0.75x'),
+        SettingOption('1.0', '1.0x', subtitle: l10n(context).video_speed_normal),
+        const SettingOption('1.25', '1.25x'),
+        const SettingOption('1.5', '1.5x'),
+        const SettingOption('2.0', '2.0x'),
+        SettingOption('3.0', '3.0x', subtitle: l10n(context).video_speed_browse),
       ],
       onSelected: (String v) => unawaited(_setPlaybackSpeed(double.parse(v))),
     );
@@ -490,7 +491,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     _mediaSig = sig;
     unawaited(
       _media.update(
-        title: '密盾 · 加密视频',
+        title: l10n(context).video_media_title,
         playing: v.isPlaying,
         positionMs: pos,
         durationMs: dur,
@@ -793,7 +794,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     if (handle == null || dir == null) {
       // 新状态已确定（无可播控制器）：按真实状态收尾切集期间保留的保活。
       _openPending = false;
-      setState(() => _error = '保险箱未解锁');
+      setState(() => _error = l10n(context).video_error_vault_locked);
       _syncPipState();
       return;
     }
@@ -877,7 +878,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       if (current) {
         _openPending = false;
         _release();
-        if (mounted) setState(() => _error = '无法播放：$err');
+        if (mounted) {
+          setState(() => _error = l10n(context).video_error_playback(err));
+        }
         // 播放器初始化失败时 _c 已为空：立即禁用小窗/媒体按钮，避免残留可点但无反应的按钮。
         _syncPipState();
       }
@@ -1147,9 +1150,15 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     final List<Album> albumsOfEntry = lib.albums
         .where((Album a) => _entry.albumIds.contains(a.id))
         .toList(growable: false);
+    // 相簿名列表分隔符随 locale 选择（zh 顿号 / en 逗号+空格）；整份列表作为一个
+    // 参数传入 video_album_names，不在文案里拼接（docs/20 §4.2 拼接禁止）。
+    final String albumSep =
+        Localizations.localeOf(context).languageCode == 'zh' ? '、' : ', ';
     final String albumStatus = albumsOfEntry.isEmpty
-        ? '未加入相簿'
-        : '相簿：${albumsOfEntry.map((Album a) => a.name).join('、')}';
+        ? l10n(context).video_album_none
+        : l10n(context).video_album_names(
+            albumsOfEntry.map((Album a) => a.name).join(albumSep),
+          );
     // F11：播放中切换响度增强/设置项时即时生效（不改当前播放进度）。
     ref.listen<AppSettings>(settingsProvider, (
       AppSettings? prev,
@@ -1383,7 +1392,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                             // 不依赖播放就绪（相簿归类与播放状态无关）。
                             IconButton(
                               key: const ValueKey('video.moveToAlbum'),
-                              tooltip: '移入相簿',
+                              tooltip: l10n(context).video_tooltip_move_to_album,
                               onPressed: _showMoveToAlbum,
                               icon: const Icon(
                                 Icons.photo_album_outlined,
@@ -1392,7 +1401,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                             ),
                             // F4：显示模式 适应⇄铺满（videoFillScreen 持久化；铺满 = cover 底倍率）
                             IconButton(
-                              tooltip: '导出文件',
+                              tooltip: l10n(context).video_tooltip_export,
                               onPressed: inited
                                   ? () =>
                                         exportEntryWithUi(context, ref, _entry)
@@ -1414,8 +1423,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                                 setState(() {});
                               },
                               tooltip: st.videoFillScreen
-                                  ? '铺满显示 · 点击切回适应'
-                                  : '适应显示 · 点击切换铺满',
+                                  ? l10n(context).video_tooltip_fill
+                                  : l10n(context).video_tooltip_fit,
                               icon: Icon(
                                 st.videoFillScreen
                                     ? Icons.fullscreen_rounded
@@ -1467,7 +1476,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                               Row(
                                 children: <Widget>[
                                   IconButton(
-                                    tooltip: '上一集',
+                                    tooltip: l10n(context).video_tooltip_previous,
                                     onPressed: _index > 0
                                         ? () => _nextOrPrev(-1)
                                         : null,
@@ -1481,7 +1490,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                                   Expanded(
                                     child: Center(
                                       child: IconButton(
-                                        tooltip: '快退 ${st.seekStepSeconds} 秒',
+                                        tooltip: l10n(context).video_tooltip_rewind(st.seekStepSeconds),
                                         onPressed: inited
                                             ? () => _seekMs(
                                                 (v!.position.inMilliseconds) -
@@ -1499,9 +1508,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                                     ),
                                   ),
                                   IconButton(
-                                    tooltip: (v?.isPlaying ?? false)
-                                        ? '暂停'
-                                        : '播放',
+                                        tooltip: (v?.isPlaying ?? false)
+                                            ? l10n(context).video_tooltip_pause
+                                            : l10n(context).video_tooltip_play,
                                     iconSize: 46,
                                     padding: const EdgeInsets.all(6),
                                     constraints: const BoxConstraints(
@@ -1519,7 +1528,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                                   Expanded(
                                     child: Center(
                                       child: IconButton(
-                                        tooltip: '快进 ${st.seekStepSeconds} 秒',
+                                        tooltip: l10n(context).video_tooltip_forward(st.seekStepSeconds),
                                         onPressed: inited
                                             ? () => _seekMs(
                                                 (v!.position.inMilliseconds) +
@@ -1537,7 +1546,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                                     ),
                                   ),
                                   IconButton(
-                                    tooltip: '下一集',
+                                    tooltip: l10n(context).video_tooltip_next,
                                     onPressed:
                                         _index < widget.entries.length - 1
                                         ? () => _nextOrPrev(1)
@@ -1588,7 +1597,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                                   ),
                                   const SizedBox(width: 8),
                                   IconButton(
-                                    tooltip: _videoMuted ? '取消静音' : '静音',
+                                    tooltip: _videoMuted
+                                        ? l10n(context).video_tooltip_unmute
+                                        : l10n(context).video_tooltip_mute,
                                     onPressed: inited ? _toggleMute : null,
                                     padding: EdgeInsets.zero,
                                     constraints: const BoxConstraints.tightFor(
@@ -1608,7 +1619,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                                   ),
                                   const SizedBox(width: 4),
                                   IconButton(
-                                    tooltip: looped ? '取消单集循环' : '单集循环',
+                                    tooltip: looped
+                                        ? l10n(context).video_tooltip_loop_on
+                                        : l10n(context).video_tooltip_loop_off,
                                     onPressed: _toggleLoop,
                                     padding: EdgeInsets.zero,
                                     constraints: const BoxConstraints.tightFor(
@@ -1628,7 +1641,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                                   if (_pipSupported) ...<Widget>[
                                     const SizedBox(width: 4),
                                     IconButton(
-                                      tooltip: '画中画',
+                                      tooltip: l10n(context).video_tooltip_pip,
                                       onPressed: inited ? _enterPip : null,
                                       padding: EdgeInsets.zero,
                                       constraints:
@@ -1801,11 +1814,11 @@ class _ScrubControls extends StatelessWidget {
             SizedBox(
               height: 15,
               child: m.locateHint
-                  ? const Center(
+                  ? Center(
                       child: Text(
-                        '定位中…',
-                        key: ValueKey('video.locating'),
-                        style: TextStyle(
+                        l10n(context).video_locating,
+                        key: const ValueKey('video.locating'),
+                        style: const TextStyle(
                           color: Colors.white54,
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,
@@ -1817,7 +1830,9 @@ class _ScrubControls extends StatelessWidget {
             Row(
               children: [
                 Text(
-                  '${m.fine ? '精细 ' : ''}${fmtVideoMs(shownMs)}',
+                  m.fine
+                      ? l10n(context).video_time_fine(fmtVideoMs(shownMs))
+                      : fmtVideoMs(shownMs),
                   style: const TextStyle(color: Colors.white70, fontSize: 12),
                 ),
                 Expanded(
@@ -1865,7 +1880,9 @@ class _VideoHud extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String label = atBoundary
-        ? (value >= 1 ? '最大' : '最小')
+        ? (value >= 1
+            ? l10n(context).video_hud_max
+            : l10n(context).video_hud_min)
         : '${(value * 100).round()}%';
     return DsGlass(
       padding: const EdgeInsets.symmetric(

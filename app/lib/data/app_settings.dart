@@ -38,6 +38,8 @@ class AppSettings {
     this.viewerDimAlpha = 1.0,
     this.timelineGrouped = true,
     this.showGestureHints = true,
+    // ---------- 语言 ----------
+    this.localeCode = '',
     // ---------- 安全 ----------
     this.autoLockSeconds = 30,
     this.instantLockOnBackground = false,
@@ -114,6 +116,10 @@ class AppSettings {
   bool timelineGrouped;
   bool showGestureHints;
 
+  /// 界面语言（docs/20 i18n）：'' = 跟随系统；'zh' = 简体中文；'en' = English。
+  /// 非法值读入时经 [normalizeLocaleCode] 回退 ''（跟随系统）。
+  String localeCode;
+
   // 安全
   int autoLockSeconds;
   bool instantLockOnBackground;
@@ -184,7 +190,7 @@ class AppSettings {
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'schema': schemaVersion,
-    // 外观（25）
+    // 外观（26）
     'themeMode': themeMode,
     'darkScheduleEnabled': darkScheduleEnabled,
     'darkFromHour': darkFromHour,
@@ -211,6 +217,7 @@ class AppSettings {
     'viewerDimAlpha': viewerDimAlpha,
     'timelineGrouped': timelineGrouped,
     'showGestureHints': showGestureHints,
+    'localeCode': localeCode,
     // 安全（13）
     'autoLockSeconds': autoLockSeconds,
     'instantLockOnBackground': instantLockOnBackground,
@@ -268,6 +275,12 @@ class AppSettings {
     return v == 'full' ? 'full' : 'lite';
   }
 
+  /// 界面语言仅接受 ''（跟随系统）/ zh / en，其余值回退 ''（跟随系统）。
+  static String normalizeLocaleCode(String? value) {
+    final String v = (value ?? '').trim();
+    return (v == 'zh' || v == 'en') ? v : '';
+  }
+
   /// 连续失败处置三档规范化：非法值/缺失一律回退 'lock'（安全默认）。
   static String normalizeFailPolicy(String? value) =>
       failPolicyToJson(failPolicyFrom(value));
@@ -323,6 +336,10 @@ class AppSettings {
       viewerDimAlpha: pick('viewerDimAlpha', d.viewerDimAlpha),
       timelineGrouped: pick('timelineGrouped', d.timelineGrouped),
       showGestureHints: pick('showGestureHints', d.showGestureHints),
+      // 语言（docs/20）：老配置缺失/非法值一律回退 ''（跟随系统）。
+      localeCode: AppSettings.normalizeLocaleCode(
+        pick('localeCode', d.localeCode),
+      ),
       autoLockSeconds: pick('autoLockSeconds', d.autoLockSeconds),
       instantLockOnBackground: pick(
         'instantLockOnBackground',
@@ -429,6 +446,7 @@ class AppSettings {
     'viewerDimAlpha',
     'timelineGrouped',
     'showGestureHints',
+    'localeCode',
     'autoLockSeconds',
     'instantLockOnBackground',
     'proximityGuardEnabled',

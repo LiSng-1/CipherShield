@@ -51,7 +51,8 @@ bash tools/build-apk.sh
   - `flutter test` **全部通过**；
   - `cargo test`（`rust/cbx_core` 与 `rust/cbx_recover`）**全部通过**；
   - 若改动完整性相关逻辑，`python tools/test_gen_integrity.py` 通过。
-- **注释语言**：源码注释与文档统一使用**中文**；对外文档中文为主，README 顶部保留英文 TL;DR。
+- **注释语言**：源码注释与文档统一使用**中文**。README 为英文主版（GitHub 默认展示），
+  另有 [README.zh-CN.md](README.zh-CN.md) 中文版，两版内容需同步更新。
   公开 API、格式字节布局、安全边界等关键位置务必写清楚"为什么"，而不只是"做了什么"。
 - **日志脱敏**：不得在日志中输出文件名、备注、路径、用户输入或任何密钥材料；只允许条目 id 与字节数。
 - **明文不落盘**：新增任何文件/缓存/导出路径前先确认解密字节只存在于内存流中。
@@ -99,7 +100,7 @@ bash tools/build-apk.sh --release
 直至连续两轮产物与清单互相一致（默认最多 4 轮，`CBX_INTEGRITY_MAX_ROUNDS` 可调，最小 2），
 随后执行 `tools/gen-integrity.py verify <apk>` 与 `tools/check-release-apk.sh <apk>` 两道门禁。
 
-> ⛔ **严禁用裸 `flutter build apk --release`（或 `flutter run --release`）作为交付包。**
+> **严禁用裸 `flutter build apk --release`（或 `flutter run --release`）作为交付包。**
 > release 开启了严格完整性校验（`INTEGRITY_STRICT=true`），裸构建不会刷新随包的
 > `assets/integrity.json` 全量清单。**陈旧清单会让已安装用户在冷启动时被误判为篡改，
 > 并按确凿类处置自动销毁保险库（用户数据不可恢复）。** 任何代码、资源、manifest 变更都必须
@@ -159,7 +160,7 @@ bash tools/check-release-apk.sh <apk>          # 签名证书钉扎、单签名�
 `tools/app-icon-export/` 可以从**你自己的设备**导出应用清单，生成个性化的伪装形象
 （启动器图标与名称），供本机使用。用法见 `tools/app-icon-export/README.md`。
 
-> ⚠️ **隐私警告**：导出的应用清单包含**你设备上安装的应用信息**（应用名、包名、图标），
+> **隐私警告**：导出的应用清单包含**你设备上安装的应用信息**（应用名、包名、图标），
 > 属于个人隐私数据，也可能涉及第三方商标。**仅限本机使用，严禁提交到仓库、公开发布或分发给他人。**
 > 该目录下的导出产物、构建产物一律不入库；提交贡献时请使用仓库内置的通用伪装形象。
 

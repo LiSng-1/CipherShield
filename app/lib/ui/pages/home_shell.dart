@@ -38,6 +38,7 @@ import 'settings_pages.dart';
 import 'video_player_page.dart';
 import '../../security/app_lock.dart';
 import '../../data/settings_provider.dart';
+import '../../l10n/l10n.dart';
 
 import '../ds/ds_bottom_bar.dart';
 import '../ds/ds_button.dart';
@@ -197,11 +198,12 @@ class _HomeShellState extends ConsumerState<HomeShell>
     );
   }
 
-  static const List<DsBarItem> _items = [
-    DsBarItem(glyph: CbxGlyphs.photo, label: '图片'),
-    DsBarItem(glyph: CbxGlyphs.video, label: '视频'),
-    DsBarItem(glyph: CbxGlyphs.folder, label: '文件'),
-    DsBarItem(glyph: CbxGlyphs.gear, label: '设置'),
+  /// 底部 Dock 四项；label 为本地化文案，build 时按当前 locale 取。
+  List<DsBarItem> _items(BuildContext context) => <DsBarItem>[
+    DsBarItem(glyph: CbxGlyphs.photo, label: l10n(context).home_tab_image),
+    DsBarItem(glyph: CbxGlyphs.video, label: l10n(context).home_tab_video),
+    DsBarItem(glyph: CbxGlyphs.folder, label: l10n(context).home_tab_file),
+    DsBarItem(glyph: CbxGlyphs.gear, label: l10n(context).home_tab_settings),
   ];
 
   @override
@@ -240,7 +242,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
               ],
             ),
             bottomNavigationBar: DsBottomBar(
-              items: _items,
+              items: _items(context),
               index: _index,
               onChanged: _selectTab,
               fullGlass: st.glassStyle == 'full',
@@ -324,7 +326,9 @@ class _HeaderActionButton extends StatelessWidget {
 void _showSoon(BuildContext context, String what) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text('$what（后续里程碑接入）')));
+    ..showSnackBar(
+      SnackBar(content: Text(l10n(context).home_snack_soon(what))),
+    );
 }
 
 class _MediaTab extends ConsumerStatefulWidget {
@@ -574,11 +578,13 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
 
   Future<void> _runBatch(Future<void> Function() body) async {
     if (_batchBusy) return;
+    // await 前预取本地化实例：避免跨 async gap 使用 BuildContext。
+    final AppLocalizations l = l10n(context);
     setState(() => _batchBusy = true);
     try {
       await body();
     } catch (e) {
-      _snack('操作失败：$e');
+      _snack(l.home_batch_failed(e));
     } finally {
       if (mounted) setState(() => _batchBusy = false);
     }
@@ -588,9 +594,14 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
     if (_batchBusy || _selected.isEmpty) return;
     final List<String> ids = _selected.toList();
     final LibraryController lib = ref.read(libraryProvider.notifier);
+    final AppLocalizations l = l10n(context);
     await _runBatch(() async {
       await lib.setFavorite(ids, favorite);
-      _snack(favorite ? '已收藏 ${ids.length} 项' : '已取消收藏 ${ids.length} 项');
+      _snack(
+        favorite
+            ? l.home_batch_favorited(ids.length)
+            : l.home_batch_unfavorited(ids.length),
+      );
     });
   }
 
@@ -598,12 +609,16 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
     if (_batchBusy || _selected.isEmpty) return;
     final List<String> ids = _selected.toList();
     final LibraryController lib = ref.read(libraryProvider.notifier);
+    final AppLocalizations l = l10n(context);
     await _runBatch(() async {
       await lib.moveToRecycle(ids);
       if (mounted) _exitSelection();
       _snack(
-        '已移入回收站 ${ids.length} 项',
-        action: SnackBarAction(label: '撤销', onPressed: () => lib.restore(ids)),
+        l.home_batch_recycled(ids.length),
+        action: SnackBarAction(
+          label: l.home_undo,
+          onPressed: () => lib.restore(ids),
+        ),
       );
     });
   }
@@ -865,11 +880,11 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
             Navigator.of(ctx).pop();
           }
 
-          const List<List<String>> fields = <List<String>>[
-            <String>['date', '日期'],
-            <String>['name', '名称'],
-            <String>['size', '大小'],
-            <String>['type', '类型'],
+          final List<List<String>> fields = <List<String>>[
+            <String>['date', l10n(ctx).home_sort_field_date],
+            <String>['name', l10n(ctx).home_sort_field_name],
+            <String>['size', l10n(ctx).home_sort_field_size],
+            <String>['type', l10n(ctx).home_sort_field_type],
           ];
           return Padding(
             padding: const EdgeInsets.fromLTRB(
@@ -882,11 +897,14 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: DsSpace.sm),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: DsSpace.sm),
                   child: Text(
-                    '排序',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                    l10n(ctx).home_sort_title,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
                 const SizedBox(height: DsSpace.md),
@@ -896,7 +914,7 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '字段',
+                        l10n(ctx).home_sort_field_label,
                         style: TextStyle(
                           fontSize: 12.5,
                           color: DsColors.textSecondary,
@@ -917,7 +935,7 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
                       ),
                       const SizedBox(height: DsSpace.lg),
                       Text(
-                        '方向',
+                        l10n(ctx).home_sort_direction_label,
                         style: TextStyle(
                           fontSize: 12.5,
                           color: DsColors.textSecondary,
@@ -928,12 +946,12 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
                         spacing: DsSpace.sm,
                         children: [
                           DsFilterChip(
-                            label: '降序',
+                            label: l10n(ctx).home_sort_desc,
                             selected: st.sortDir == 'desc',
                             onTap: () => apply(st.sortField, 'desc'),
                           ),
                           DsFilterChip(
-                            label: '升序',
+                            label: l10n(ctx).home_sort_asc,
                             selected: st.sortDir == 'asc',
                             onTap: () => apply(st.sortField, 'asc'),
                           ),
@@ -941,7 +959,7 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
                       ),
                       const SizedBox(height: DsSpace.md),
                       Text(
-                        '查看器翻页顺序与网格当前排序/筛选结果一致。',
+                        l10n(ctx).home_sort_viewer_hint,
                         style: TextStyle(
                           fontSize: 12,
                           color: DsColors.textTertiary,
@@ -983,11 +1001,11 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
     final int? handle = lib.currentHandle;
     final String? vaultDir = lib.vaultDir;
     if (handle == null || vaultDir == null) {
-      _showSoon(context, '保险箱未解锁');
+      _showSoon(context, l10n(context).home_snack_locked);
       return;
     }
     if (ref.read(libraryProvider).loadFailed) {
-      _showSoon(context, '索引读取失败，已禁止写入；请重新解锁或从备份恢复');
+      _showSoon(context, l10n(context).home_snack_index_blocked);
       return;
     }
     // 自动锁闸门只覆盖真正的读取/解密/写盘临界区，不覆盖之后等待用户操作的
@@ -1053,7 +1071,11 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
       releaseLock();
       progress.clear();
       if (!mounted) return;
-      await showImportResultSheet(context, '扫描导入目录 · ${src.path}', out);
+      await showImportResultSheet(
+        context,
+        l10n(context).home_import_source_scan(src.path),
+        out,
+      );
       // 导入成功后再选择是否删除原文件（不再静默自动删除）；删除时逐项显示进度。
       if (out.imported.isNotEmpty &&
           mounted &&
@@ -1076,7 +1098,9 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('导入失败：$e')));
+            .showSnackBar(
+              SnackBar(content: Text(l10n(context).home_import_failed(e))),
+            );
       }
     } finally {
       progress.clear();
@@ -1091,7 +1115,9 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
     if (!Platform.isAndroid) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('SAF 文件夹选择仅在 Android 设备可用')),
+          SnackBar(
+            content: Text(l10n(context).home_saf_android_only),
+          ),
         );
       }
       return;
@@ -1100,7 +1126,10 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
     if (uri == null || !mounted) return;
     final List<SafEntry> entries = await SafBridge.instance.listTree(uri);
     if (entries.isEmpty || !mounted) return;
-    await _importPicked('SAF 文件夹（${entries.length} 个文件）', entries);
+    await _importPicked(
+      l10n(context).home_import_source_saf(entries.length),
+      entries,
+    );
   }
 
   /// 系统照片选择器多选导入（Photo Picker，零权限；高频入口）。
@@ -1109,13 +1138,20 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('照片选择器仅在 Android 设备可用')));
+        ).showSnackBar(
+          SnackBar(
+            content: Text(l10n(context).home_photo_picker_android_only),
+          ),
+        );
       }
       return;
     }
     final List<SafEntry> entries = await SafBridge.instance.pickMedia();
     if (entries.isEmpty || !mounted) return;
-    await _importPicked('照片/视频选择器（${entries.length} 个文件）', entries);
+    await _importPicked(
+      l10n(context).home_import_source_photos(entries.length),
+      entries,
+    );
   }
 
   /// 系统文件选择器多选导入（OPEN_DOCUMENT，零权限；补齐 B1 单/多文件基线）。
@@ -1124,13 +1160,20 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('文件选择器仅在 Android 设备可用')));
+        ).showSnackBar(
+          SnackBar(
+            content: Text(l10n(context).home_file_picker_android_only),
+          ),
+        );
       }
       return;
     }
     final List<SafEntry> entries = await SafBridge.instance.pickFiles();
     if (entries.isEmpty || !mounted) return;
-    await _importPicked('文件选择器（${entries.length} 个文件）', entries);
+    await _importPicked(
+      l10n(context).home_import_source_files(entries.length),
+      entries,
+    );
   }
 
   /// 把 [SafEntry] 列表流式加密入库（SAF 目录树 / 照片选择器 / 文件多选共用管线，
@@ -1151,7 +1194,9 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
       onError: (Object e) {
         if (mounted) {
           ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('导入失败：$e')));
+              .showSnackBar(
+                SnackBar(content: Text(l10n(context).home_import_failed(e))),
+              );
         }
       },
     );
@@ -1168,13 +1213,13 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              '导入',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            Text(
+              l10n(ctx).home_import_title,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: DsSpace.md),
             Text(
-              '推荐直接从系统相册/文件多选导入，App 会边读边加密写入保险箱（全程零存储权限）。也可把明文文件放入下方导入目录（可用数据线 / 文件管理拷贝）后扫描导入；若目录内有 manifest.sha256 将逐文件校验，不符的进入隔离区。',
+              l10n(ctx).home_import_guide,
               style: TextStyle(
                 fontSize: 13,
                 color: DsColors.textSecondary,
@@ -1192,7 +1237,7 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
             ),
             const SizedBox(height: DsSpace.lg),
             DsButton(
-              label: '选择照片/视频（推荐）',
+              label: l10n(ctx).home_import_pick_media,
               icon: Icons.photo_library_outlined,
               loading: _importing,
               onPressed: () {
@@ -1202,7 +1247,7 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
             ),
             const SizedBox(height: DsSpace.sm),
             DsButton(
-              label: '选择文件（可多选）',
+              label: l10n(ctx).home_import_pick_files,
               icon: Icons.file_open_outlined,
               tone: DsButtonTone.tonal,
               loading: _importing,
@@ -1213,7 +1258,7 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
             ),
             const SizedBox(height: DsSpace.sm),
             DsButton(
-              label: '选择系统文件夹（SAF）',
+              label: l10n(ctx).home_import_pick_saf,
               icon: Icons.folder_open_rounded,
               tone: DsButtonTone.tonal,
               onPressed: _importing
@@ -1225,7 +1270,7 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
             ),
             const SizedBox(height: DsSpace.sm),
             DsButton(
-              label: '扫描导入目录',
+              label: l10n(ctx).home_import_scan_dir,
               icon: Icons.drive_folder_upload_outlined,
               tone: DsButtonTone.tonal,
               loading: _importing,
@@ -1255,8 +1300,8 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
           children: [
             DsListTile(
               icon: Icons.checklist_rounded,
-              title: '多选',
-              subtitle: '选中此条目并进入多选；长按拖动可连续刷选',
+              title: l10n(context).home_action_multi_select,
+              subtitle: l10n(context).home_action_multi_select_hint,
               showChevron: false,
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -1267,7 +1312,9 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
               icon: e.favorite
                   ? Icons.favorite_rounded
                   : Icons.favorite_border_rounded,
-              title: e.favorite ? '取消收藏' : '收藏',
+              title: e.favorite
+                  ? l10n(context).home_action_unfavorite
+                  : l10n(context).home_action_favorite,
               showChevron: false,
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -1276,7 +1323,7 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
             ),
             DsListTile(
               icon: Icons.mark_email_unread_outlined,
-              title: '清除收件箱标记',
+              title: l10n(context).home_action_clear_inbox,
               showChevron: false,
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -1287,7 +1334,7 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
             ),
             DsListTile(
               icon: Icons.photo_album_outlined,
-              title: '添加到相簿…',
+              title: l10n(context).home_action_add_to_album,
               showChevron: false,
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -1296,7 +1343,7 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
             ),
             DsListTile(
               icon: Icons.delete_outline_rounded,
-              title: '移入回收站',
+              title: l10n(context).home_action_move_to_trash,
               iconColor: DsColors.danger,
               iconBg: DsColors.dangerSoft,
               showChevron: false,
@@ -1420,7 +1467,9 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
                                       mainAxisSize: MainAxisSize.min,
                                       children: <Widget>[
                                         Text(
-                                          isImage ? '图片' : '视频',
+                                          isImage
+                                              ? l10n(context).home_tab_image
+                                              : l10n(context).home_tab_video,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
@@ -1432,7 +1481,12 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
                                         ),
                                         const SizedBox(height: 3),
                                         Text(
-                                          '${list.length} 项 · ${_fmtBytes(totalBytes)}',
+                                          l10n(
+                                            context,
+                                          ).home_count_size(
+                                            list.length,
+                                            _fmtBytes(totalBytes),
+                                          ),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
@@ -1447,7 +1501,7 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
                                   _HeaderActionButton(
                                     key: const ValueKey('media.header.sort'),
                                     icon: Icons.sort_rounded,
-                                    label: '排序',
+                                    label: l10n(context).home_sort_title,
                                     onPressed: _showSortSheet,
                                   ),
                                   if (isImage) ...<Widget>[
@@ -1457,7 +1511,7 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
                                         'media.header.albums',
                                       ),
                                       icon: Icons.photo_library_outlined,
-                                      label: '相簿',
+                                      label: l10n(context).home_header_album,
                                       onPressed: () => Navigator.of(context)
                                           .push(
                                             MaterialPageRoute<void>(
@@ -1473,7 +1527,9 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
                                     icon: _selecting
                                         ? Icons.check_rounded
                                         : Icons.check_box_outlined,
-                                    label: _selecting ? '完成' : '选择',
+                                    label: _selecting
+                                        ? l10n(context).common_done
+                                        : l10n(context).home_header_select,
                                     highlighted: _selecting,
                                     onPressed: _selecting
                                         ? _exitSelection
@@ -1503,7 +1559,9 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
                                 horizontal: DsSpace.xs,
                               ),
                               child: DsSearchField(
-                                hint: isImage ? '搜索图片文件名或备注' : '搜索视频文件名或备注',
+                                hint: isImage
+                                    ? l10n(context).home_search_images_hint
+                                    : l10n(context).home_search_videos_hint,
                                 controller: _search,
                                 onChanged: (_) => setState(() {}),
                               ),
@@ -1571,13 +1629,15 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
                 icon: isImage
                     ? Icons.photo_outlined
                     : Icons.movie_creation_outlined,
-                title: isImage ? '还没有图片' : '还没有视频',
+                title: isImage
+                    ? l10n(context).home_empty_images_title
+                    : l10n(context).home_empty_videos_title,
                 message: isImage
-                    ? '从解密后的明文文件夹导入，或把文件放进导入目录后扫码导入。\n导入后以 CBOX 加密对象保存，并自动生成时间轴与相簿。'
-                    : '导入的视频同样全程流式解密播放，不会产生明文文件。',
+                    ? l10n(context).home_empty_images_message
+                    : l10n(context).home_empty_videos_message,
                 // 真实库与独立诱饵库都有各自的会话句柄，导入入口保持一致。
                 action: DsButton(
-                  label: '导入数据',
+                  label: l10n(context).home_import_action,
                   icon: Icons.add_rounded,
                   expand: false,
                   tone: DsButtonTone.tonal,
@@ -1598,7 +1658,11 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
                     child: TextButton.icon(
                       onPressed: _importing ? null : _importSheet,
                       icon: const Icon(Icons.add_rounded, size: 18),
-                      label: Text(_importing ? '导入中…' : '导入数据'),
+                      label: Text(
+                        _importing
+                            ? l10n(context).home_import_in_progress
+                            : l10n(context).home_import_action,
+                      ),
                     ),
                   ),
                 ],
@@ -1880,17 +1944,18 @@ class _FilesTabState extends ConsumerState<_FilesTab> {
   /// 文件 Tab 多选导入（OPEN_DOCUMENT，零权限；共用 import_flow 管线）。
   Future<void> _filesImport() async {
     if (!Platform.isAndroid) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('文件选择器仅在 Android 设备可用')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n(context).home_file_picker_android_only)),
+      );
       return;
     }
     final List<SafEntry> entries = await SafBridge.instance.pickFiles();
     if (entries.isEmpty || !mounted) return;
-    const String source = '文件选择器';
+    final String source = l10n(context).home_import_source_files_plain;
     await importPickedEntries(
       ref: ref,
       context: context,
-      source: '$source（${entries.length} 个文件）',
+      source: l10n(context).home_import_source_files(entries.length),
       entries: entries,
       onImporting: (bool v) {
         if (mounted) setState(() => _importing = v);
@@ -1902,7 +1967,9 @@ class _FilesTabState extends ConsumerState<_FilesTab> {
       onError: (Object e) {
         if (mounted) {
           ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('导入失败：$e')));
+              .showSnackBar(
+                SnackBar(content: Text(l10n(context).home_import_failed(e))),
+              );
         }
       },
     );
@@ -1943,9 +2010,9 @@ class _FilesTabState extends ConsumerState<_FilesTab> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              const Text(
-                '文件',
-                style: TextStyle(
+              Text(
+                l10n(context).home_tab_file,
+                style: const TextStyle(
                   fontSize: 28,
                   fontWeight: FontWeight.w800,
                   letterSpacing: -0.4,
@@ -1955,7 +2022,7 @@ class _FilesTabState extends ConsumerState<_FilesTab> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 5),
                 child: Text(
-                  '${files.length} 项 · ${_fmt(total)}',
+                  l10n(context).home_count_size(files.length, _fmt(total)),
                   style: TextStyle(
                     fontSize: 12.5,
                     color: DsColors.textSecondary,
@@ -1969,7 +2036,7 @@ class _FilesTabState extends ConsumerState<_FilesTab> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: DsSpace.xs),
           child: DsSearchField(
-            hint: '搜索文件名或备注',
+            hint: l10n(context).home_search_files_hint,
             controller: _search,
             onChanged: (_) => setState(() {}),
           ),
@@ -1978,10 +2045,10 @@ class _FilesTabState extends ConsumerState<_FilesTab> {
         if (all.isEmpty)
           DsEmptyState(
             icon: Icons.folder_open_rounded,
-            title: '还没有文件',
-            message: '非图片/视频的文档会归类到这里；点击「导入文件」多选导入，或到「图片」页用照片/文件夹批量导入。',
+            title: l10n(context).home_empty_files_title,
+            message: l10n(context).home_empty_files_message,
             action: DsButton(
-              label: '导入文件',
+              label: l10n(context).home_import_files_action,
               icon: Icons.add_rounded,
               expand: false,
               tone: DsButtonTone.tonal,
@@ -1991,10 +2058,12 @@ class _FilesTabState extends ConsumerState<_FilesTab> {
         else if (files.isEmpty)
           DsEmptyState(
             icon: Icons.search_off_rounded,
-            title: '没有匹配的文件',
-            message: '没有文件名或备注包含「${_search.text.trim()}」的文件。',
+            title: l10n(context).home_search_no_match_title,
+            message: l10n(
+              context,
+            ).home_search_no_match_message(_search.text.trim()),
             action: DsButton(
-              label: '清空搜索',
+              label: l10n(context).home_search_clear,
               icon: Icons.close_rounded,
               expand: false,
               tone: DsButtonTone.tonal,
@@ -2059,11 +2128,11 @@ class _SettingsTab extends ConsumerWidget {
         110,
       ),
       children: [
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: DsSpace.xs),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: DsSpace.xs),
           child: Text(
-            '设置',
-            style: TextStyle(
+            l10n(context).home_tab_settings,
+            style: const TextStyle(
               fontSize: 28,
               fontWeight: FontWeight.w800,
               letterSpacing: -0.4,
@@ -2098,7 +2167,7 @@ class _SettingsTab extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '本地保险箱',
+                      l10n(context).home_vault_title,
                       style: TextStyle(
                         fontSize: 15.5,
                         fontWeight: FontWeight.w700,
@@ -2106,7 +2175,7 @@ class _SettingsTab extends ConsumerWidget {
                     ),
                     SizedBox(height: 2),
                     Text(
-                      'AES-256-GCM · Argon2id · 仅本机回环',
+                      l10n(context).home_vault_desc,
                       style: TextStyle(
                         fontSize: 12.5,
                         color: DsColors.textSecondary,
@@ -2125,7 +2194,7 @@ class _SettingsTab extends ConsumerWidget {
                   borderRadius: BorderRadius.circular(DsRadius.pill),
                 ),
                 child: Text(
-                  '本地',
+                  l10n(context).home_vault_local_badge,
                   style: TextStyle(
                     fontSize: 12,
                     color: DsColors.success,
@@ -2142,13 +2211,21 @@ class _SettingsTab extends ConsumerWidget {
         const MemoryUsageCard(),
         const SizedBox(height: DsSpace.xl),
         DsSection(
-          title: '设置分类',
+          title: l10n(context).home_settings_section_title,
           children: [
             DsListTile(
               icon: Icons.palette_outlined,
-              title: '外观',
-              subtitle:
-                  '主题 ${themeModeLabel(st.themeMode)} · 网格 ${st.gridColumns} 列 · 触感与动效',
+              title: l10n(context).settings_appearance_title,
+              subtitle: l10n(
+                context,
+              ).home_settings_appearance_subtitle(
+                st.gridColumns,
+                switch (st.themeMode) {
+                  'light' => l10n(context).settings_theme_light,
+                  'dark' => l10n(context).settings_theme_dark,
+                  _ => l10n(context).settings_theme_follow_system,
+                },
+              ),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const AppearanceSettingsPage(),
@@ -2157,8 +2234,10 @@ class _SettingsTab extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.shield_outlined,
-              title: '安全',
-              subtitle: '自动锁定 ${st.autoLockSeconds} 秒 · 截屏保护 · 主密码与进阶安全',
+              title: l10n(context).settings_security_title,
+              subtitle: l10n(
+                context,
+              ).home_settings_security_subtitle(st.autoLockSeconds),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const SecuritySettingsPage(),
@@ -2167,8 +2246,8 @@ class _SettingsTab extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.play_circle_outline_rounded,
-              title: '播放与查看器',
-              subtitle: '倍速 · 画中画 · 手势与查看器',
+              title: l10n(context).settings_playback_page_title,
+              subtitle: l10n(context).home_settings_playback_subtitle,
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const PlaybackSettingsPage(),
@@ -2177,8 +2256,8 @@ class _SettingsTab extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.folder_outlined,
-              title: '数据与备份',
-              subtitle: '导入 · 整库备份 · 回收站与查重',
+              title: l10n(context).settings_data_title,
+              subtitle: l10n(context).home_settings_data_subtitle,
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const DataSettingsPage(),
@@ -2187,8 +2266,8 @@ class _SettingsTab extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.verified_user_outlined,
-              title: '权限管理',
-              subtitle: '查看权限状态 · 主动开启通知/旧版存储权限',
+              title: l10n(context).permission_page_title,
+              subtitle: l10n(context).home_settings_permissions_subtitle,
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const PermissionCenterPage(),
@@ -2197,8 +2276,10 @@ class _SettingsTab extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.info_outline_rounded,
-              title: '关于',
-              subtitle: '版本 ${AboutSettingsPage.appVersion}',
+              title: l10n(context).settings_about_title,
+              subtitle: l10n(
+                context,
+              ).home_settings_about_subtitle(AboutSettingsPage.appVersion),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const AboutSettingsPage(),
@@ -2230,11 +2311,11 @@ class _DecoySettingsTab extends ConsumerWidget {
         110,
       ),
       children: [
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: DsSpace.xs),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: DsSpace.xs),
           child: Text(
-            '设置',
-            style: TextStyle(
+            l10n(context).home_tab_settings,
+            style: const TextStyle(
               fontSize: 28,
               fontWeight: FontWeight.w800,
               letterSpacing: -0.4,
@@ -2269,7 +2350,7 @@ class _DecoySettingsTab extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '本地保险箱',
+                      l10n(context).home_vault_title,
                       style: TextStyle(
                         fontSize: 15.5,
                         fontWeight: FontWeight.w700,
@@ -2277,7 +2358,7 @@ class _DecoySettingsTab extends ConsumerWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'AES-256-GCM · Argon2id · 数据仅保存在本机',
+                      l10n(context).lock_footer_trust,
                       style: TextStyle(
                         fontSize: 12.5,
                         color: DsColors.textSecondary,
@@ -2291,12 +2372,14 @@ class _DecoySettingsTab extends ConsumerWidget {
         ),
         const SizedBox(height: DsSpace.xl),
         DsSection(
-          title: '设置分类',
+          title: l10n(context).home_settings_section_title,
           children: [
             DsListTile(
               icon: Icons.palette_outlined,
-              title: '外观',
-              subtitle: '主题 · 深色时间表 · 网格与缩略图 · 触感与动效',
+              title: l10n(context).settings_appearance_title,
+              subtitle: l10n(
+                context,
+              ).home_settings_decoy_appearance_subtitle,
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const AppearanceSettingsPage(),
@@ -2305,8 +2388,8 @@ class _DecoySettingsTab extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.shield_outlined,
-              title: '安全',
-              subtitle: '自动锁定 · 截屏保护 · 模糊预览 · 接近感应',
+              title: l10n(context).settings_security_title,
+              subtitle: l10n(context).home_settings_decoy_security_subtitle,
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const SecuritySettingsPage(decoy: true),
@@ -2315,8 +2398,8 @@ class _DecoySettingsTab extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.play_circle_outline_rounded,
-              title: '播放与查看器',
-              subtitle: '倍速 · 画中画 · 手势 · 查看器布局',
+              title: l10n(context).settings_playback_page_title,
+              subtitle: l10n(context).home_settings_decoy_playback_subtitle,
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const PlaybackSettingsPage(),
@@ -2325,8 +2408,8 @@ class _DecoySettingsTab extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.folder_outlined,
-              title: '数据',
-              subtitle: '导入 · 存储分析 · 回收站与查重',
+              title: l10n(context).settings_data_title_decoy,
+              subtitle: l10n(context).home_settings_decoy_data_subtitle,
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const DataSettingsPage(decoy: true),
@@ -2335,8 +2418,8 @@ class _DecoySettingsTab extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.verified_user_outlined,
-              title: '权限管理',
-              subtitle: '查看权限状态 · 主动开启通知/旧版存储权限',
+              title: l10n(context).permission_page_title,
+              subtitle: l10n(context).home_settings_permissions_subtitle,
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const PermissionCenterPage(),
@@ -2345,8 +2428,10 @@ class _DecoySettingsTab extends ConsumerWidget {
             ),
             DsListTile(
               icon: Icons.info_outline_rounded,
-              title: '关于',
-              subtitle: '版本 ${AboutSettingsPage.appVersion}',
+              title: l10n(context).settings_about_title,
+              subtitle: l10n(
+                context,
+              ).home_settings_about_subtitle(AboutSettingsPage.appVersion),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const AboutSettingsPage(),
@@ -2357,13 +2442,13 @@ class _DecoySettingsTab extends ConsumerWidget {
         ),
         const SizedBox(height: DsSpace.xl),
         DsSection(
-          title: '会话',
+          title: l10n(context).home_settings_decoy_section_session,
           children: [
             DsListTile(
               key: const ValueKey('decoy.lockNow'),
               icon: Icons.lock_outline_rounded,
-              title: '立即锁定',
-              subtitle: '关闭当前页面并回到锁屏',
+              title: l10n(context).settings_lock_now_title,
+              subtitle: l10n(context).home_settings_decoy_lock_now_subtitle,
               onTap: () {
                 final ScaffoldMessengerState? messenger =
                     ScaffoldMessenger.maybeOf(context);
@@ -2402,7 +2487,7 @@ class _TimelineYearHeader extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Text(
-            '$year年',
+            l10n(context).home_timeline_year(year),
             style: const TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.w800,
@@ -2413,7 +2498,7 @@ class _TimelineYearHeader extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 3),
             child: Text(
-              '$count 项',
+              l10n(context).home_count_items(count),
               style: TextStyle(fontSize: 12, color: DsColors.textTertiary),
             ),
           ),
@@ -2441,7 +2526,7 @@ class _LibraryLoadErrorView extends StatelessWidget {
             Icon(Icons.error_outline_rounded, size: 42, color: DsColors.danger),
             const SizedBox(height: DsSpace.md),
             Text(
-              '保险箱索引读取失败',
+              l10n(context).home_index_error_title,
               style: TextStyle(
                 fontSize: 17,
                 fontWeight: FontWeight.w700,
@@ -2450,14 +2535,13 @@ class _LibraryLoadErrorView extends StatelessWidget {
             ),
             const SizedBox(height: DsSpace.sm),
             Text(
-              state.error ?? '索引文件无法解密或已损坏。',
+              state.error ?? l10n(context).home_index_error_message,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13.5, color: DsColors.textSecondary),
             ),
             const SizedBox(height: DsSpace.md),
             Text(
-              '已保护原始索引不被覆盖：当前禁止导入、删除等写入操作。'
-              '请重新解锁重试，或从备份恢复。',
+              l10n(context).home_index_error_hint,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13, height: 1.5, color: DsColors.textTertiary),
             ),
@@ -2504,7 +2588,7 @@ class _TimelineDayHeader extends StatelessWidget {
           ),
           const SizedBox(width: DsSpace.sm),
           Text(
-            '$count 项',
+            l10n(context).home_count_items(count),
             style: TextStyle(fontSize: 12, color: DsColors.textTertiary),
           ),
         ],

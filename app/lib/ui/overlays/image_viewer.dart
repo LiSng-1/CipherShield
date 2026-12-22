@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/library_controller.dart';
 import '../../data/models.dart';
 import '../../data/settings_provider.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_misc.dart';
 import '../pages/image_editor_page.dart';
 import '../haptics.dart';
@@ -359,28 +360,33 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
   }
 
   Future<void> _info(Entry e) async {
+    final strings = l10n(context);
     final List<List<String>> rows = <List<String>>[
-      <String>['文件名', e.fileName],
-      <String>['大小', _fmt(e.plainSize)],
-      if (e.width > 0) <String>['尺寸', '${e.width} × ${e.height}'],
+      <String>[strings.viewer_info_file_name, e.fileName],
+      <String>[strings.viewer_info_size, _fmt(e.plainSize)],
+      if (e.width > 0)
+        <String>[strings.viewer_info_dimensions, '${e.width} × ${e.height}'],
       <String>[
-        '导入时间',
+        strings.viewer_info_import_time,
         DateTime.fromMillisecondsSinceEpoch(e.importedAt)
             .toString()
             .substring(0, 16),
       ],
       <String>[
-        '相簿',
+        strings.viewer_info_album,
         e.albumIds.isEmpty
-            ? '未加入相簿'
+            ? strings.viewer_info_album_none
             : ref
                   .read(libraryProvider)
                   .albums
                   .where((a) => e.albumIds.contains(a.id))
                   .map((a) => a.name)
-                  .join('、'),
+                  .join(strings.viewer_info_album_separator),
       ],
-      <String>['备注', e.note.isEmpty ? '无' : e.note],
+      <String>[
+        strings.viewer_info_note,
+        e.note.isEmpty ? strings.viewer_info_note_none : e.note,
+      ],
       <String>['SHA-256', '${e.plainSha256.padRight(17).substring(0, 16)}…'],
     ];
     // 信息面板使用自绘底部弹层：缓动滑入/滑回 + 顶部小圆角 + 把手留白，
@@ -425,9 +431,12 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
                   ),
                 ),
                 const SizedBox(height: DsSpace.lg),
-                const Text(
-                  '条目信息',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                Text(
+                  l10n(context).viewer_info_title,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
                 const SizedBox(height: DsSpace.sm),
                 for (final List<String> r in rows)
@@ -485,7 +494,11 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
                       : Icons.favorite_border_rounded,
                   color: DsColors.primary,
                 ),
-                title: Text(e.favorite ? '取消收藏' : '收藏'),
+                title: Text(
+                  e.favorite
+                      ? l10n(context).viewer_favorite_remove
+                      : l10n(context).viewer_favorite_add,
+                ),
                 onTap: () {
                   Navigator.of(ctx).pop();
                   ref.read(libraryProvider.notifier).toggleFavorite(e.id);
@@ -497,7 +510,7 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
                   Icons.photo_album_outlined,
                   color: DsColors.primary,
                 ),
-                title: const Text('添加到相簿…'),
+                title: Text(l10n(context).viewer_add_to_album),
                 onTap: () {
                   Navigator.of(ctx).pop();
                   showMoveToAlbumSheet(context, ref, <Entry>[e]);
@@ -508,7 +521,7 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
                   Icons.edit_outlined,
                   color: DsColors.primary,
                 ),
-                title: const Text('重命名'),
+                title: Text(l10n(context).viewer_rename),
                 onTap: () {
                   Navigator.of(ctx).pop();
                   showRenameDialog(context, ref, e).then((_) {
@@ -521,7 +534,7 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
                   Icons.info_outline_rounded,
                   color: DsColors.primary,
                 ),
-                title: const Text('查看信息'),
+                title: Text(l10n(context).viewer_view_info),
                 onTap: () {
                   Navigator.of(ctx).pop();
                   _info(e);
@@ -532,8 +545,8 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
                   Icons.tune_rounded,
                   color: DsColors.primary,
                 ),
-                title: const Text('编辑图片'),
-                subtitle: const Text('裁剪、旋转、调色、滤镜与涂鸦'),
+                title: Text(l10n(context).viewer_edit_image),
+                subtitle: Text(l10n(context).viewer_edit_image_description),
                 onTap: () {
                   Navigator.of(ctx).pop();
                   unawaited(_editEntry(e));
@@ -544,8 +557,8 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
                   Icons.file_download_outlined,
                   color: DsColors.primary,
                 ),
-                title: const Text('导出文件…'),
-                subtitle: const Text('选择保存位置，流式解密导出'),
+                title: Text(l10n(context).viewer_export_file),
+                subtitle: Text(l10n(context).viewer_export_description),
                 onTap: () async {
                   Navigator.of(ctx).pop();
                   await exportEntryWithUi(context, ref, e);
@@ -556,7 +569,10 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
                   Icons.delete_outline_rounded,
                   color: DsColors.danger,
                 ),
-                title: Text('移入回收站', style: TextStyle(color: DsColors.danger)),
+                title: Text(
+                  l10n(context).viewer_move_to_trash,
+                  style: TextStyle(color: DsColors.danger),
+                ),
                 onTap: () {
                   Navigator.of(ctx).pop();
                   ref.read(libraryProvider.notifier).moveToRecycle(<String>[
@@ -585,8 +601,8 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
-            content: Text('无法读取原图，暂时不能编辑'),
+          SnackBar(
+            content: Text(l10n(context).viewer_edit_source_unreadable),
             persist: false,
             showCloseIcon: true,
           ),
@@ -647,12 +663,12 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
     );
     if (_entries.isEmpty) {
       // 没有可查看的图片（异常输入/空列表）：不崩溃，给出可读提示。
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: Colors.black,
         body: Center(
           child: Text(
-            '没有可查看的图片',
-            style: TextStyle(color: Colors.white70, fontSize: 13),
+            l10n(context).viewer_empty,
+            style: const TextStyle(color: Colors.white70, fontSize: 13),
           ),
         ),
       );
@@ -776,7 +792,13 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
                                   switchOutCurve: Curves.easeIn,
                                   child: Text(
                                     key: ValueKey<String>('count-$_index'),
-                                    '${_index + 1}/${_entries.length} · ${_fmt(cur.plainSize)}',
+                                    // gen-l10n 对简单插值按占位符字母序生成参数
+                                    // （current, size, total），与文本顺序不同。
+                                    l10n(context).viewer_top_counter(
+                                      _index + 1,
+                                      _fmt(cur.plainSize),
+                                      _entries.length,
+                                    ),
                                     style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 13.5,
@@ -805,7 +827,7 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
                           ),
                           IconButton(
                             key: const ValueKey<String>('viewer.edit'),
-                            tooltip: '编辑图片',
+                            tooltip: l10n(context).viewer_edit_image,
                             onPressed: () => unawaited(_editEntry(cur)),
                             icon: const Icon(
                               Icons.tune_rounded,
@@ -898,7 +920,7 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
                 child: _ViewerPageArrow(
                   key: const ValueKey<String>('viewer.prev'),
                   icon: Icons.chevron_left_rounded,
-                  tooltip: '上一张',
+                  tooltip: l10n(context).viewer_previous_image,
                   enabled: _index > 0,
                   onTap: () => _goToPage(_index - 1),
                 ),
@@ -912,7 +934,7 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
                 child: _ViewerPageArrow(
                   key: const ValueKey<String>('viewer.next'),
                   icon: Icons.chevron_right_rounded,
-                  tooltip: '下一张',
+                  tooltip: l10n(context).viewer_next_image,
                   enabled: _index + 1 < _entries.length,
                   onTap: () => _goToPage(_index + 1),
                 ),
@@ -935,9 +957,12 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
                       color: const Color(0x99000000),
                       borderRadius: BorderRadius.circular(20),
                     ),
-                    child: const Text(
-                      '画面内左右滑翻页 · 两侧箭头/点按 · 下滑关闭',
-                      style: TextStyle(color: Colors.white, fontSize: 12.5),
+                    child: Text(
+                      l10n(context).viewer_gesture_hint,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12.5,
+                      ),
                     ),
                   ),
                 ),
@@ -1379,15 +1404,19 @@ class _ZoomableImageState extends State<_ZoomableImage>
 
   Widget _buildContent() {
     if (widget.bytes == null) {
-      return const Center(
+      return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.broken_image_outlined, color: Colors.white54, size: 44),
-            SizedBox(height: 12),
+            const Icon(
+              Icons.broken_image_outlined,
+              color: Colors.white54,
+              size: 44,
+            ),
+            const SizedBox(height: 12),
             Text(
-              '无法解密该条目',
-              style: TextStyle(color: Colors.white70, fontSize: 13),
+              l10n(context).viewer_item_undecryptable,
+              style: const TextStyle(color: Colors.white70, fontSize: 13),
             ),
           ],
         ),

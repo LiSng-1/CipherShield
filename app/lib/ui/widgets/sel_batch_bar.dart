@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/l10n.dart';
 import '../ds/ds_card.dart';
 import '../theme/ds_tokens.dart';
 import 'sel_selection.dart';
@@ -97,7 +98,7 @@ class SelBatchBar extends StatelessWidget {
             Row(
               children: [
                 Text(
-                  '已选 ${capabilities.count} 项',
+                  l10n(context).album_selected_count(capabilities.count),
                   style: const TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w700,
@@ -108,7 +109,9 @@ class SelBatchBar extends StatelessWidget {
                   style: _linkStyle,
                   onPressed: onToggleSelectAll,
                   child: Text(
-                    allSelected ? '取消全选' : '全选',
+                    allSelected
+                        ? l10n(context).common_deselect_all
+                        : l10n(context).common_select_all,
                     style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
@@ -118,14 +121,14 @@ class SelBatchBar extends StatelessWidget {
                 TextButton(
                   style: _linkStyle,
                   onPressed: onExit,
-                  child: const Row(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.close_rounded, size: 15),
-                      SizedBox(width: 2),
+                    children: <Widget>[
+                      const Icon(Icons.close_rounded, size: 15),
+                      const SizedBox(width: 2),
                       Text(
-                        '退出',
-                        style: TextStyle(
+                        l10n(context).common_exit,
+                        style: const TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
                         ),
@@ -143,31 +146,31 @@ class SelBatchBar extends StatelessWidget {
                 children: [
                   _action(
                     icon: Icons.favorite_border_rounded,
-                    label: '收藏',
+                    label: l10n(context).home_action_favorite,
                     onPressed: capabilities.canFavorite ? onFavorite : null,
                   ),
                   const SizedBox(width: 8),
                   _action(
                     icon: Icons.favorite_rounded,
-                    label: '取消收藏',
+                    label: l10n(context).home_action_unfavorite,
                     onPressed: capabilities.canUnfavorite ? onUnfavorite : null,
                   ),
                   const SizedBox(width: 8),
                   _action(
                     icon: Icons.photo_album_outlined,
-                    label: '加入相簿',
+                    label: l10n(context).batch_add_to_album,
                     onPressed: capabilities.canAddToAlbum ? onAddToAlbum : null,
                   ),
                   const SizedBox(width: 8),
                   _action(
                     icon: Icons.enhanced_encryption_outlined,
-                    label: '加密导出',
+                    label: l10n(context).backup_export_encrypted,
                     onPressed: onExportEncrypted,
                   ),
                   const SizedBox(width: 8),
                   _action(
                     icon: Icons.delete_outline_rounded,
-                    label: '移入回收站',
+                    label: l10n(context).home_action_move_to_trash,
                     onPressed: capabilities.canRecycle ? onRecycle : null,
                     danger: true,
                   ),

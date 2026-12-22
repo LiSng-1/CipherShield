@@ -11,6 +11,7 @@ import '../../data/import_service.dart';
 import '../../data/library_controller.dart';
 import '../../data/models.dart';
 import '../../data/settings_provider.dart';
+import '../../l10n/l10n.dart';
 import '../../security/app_lock.dart';
 import '../theme/ds_tokens.dart';
 import '../widgets/ds_snack_bar.dart';
@@ -155,7 +156,11 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _fatalError = '无法打开图片：$e';
+        // FormatException 的 message 已由数据层本地化，直接展示（去掉
+        // toString() 的 "FormatException: " 前缀）；其余异常走包装模板。
+        _fatalError = e is FormatException
+            ? e.message.toString()
+            : l10n(context).viewer_editor_open_error(e.toString());
       });
     }
   }
@@ -300,7 +305,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
     } catch (e) {
       if (!mounted || token != _renderToken) return;
       setState(() => _rendering = false);
-      _showError('处理失败，请重试：$e');
+      _showError(l10n(context).viewer_editor_process_error(e.toString()));
     }
   }
 
@@ -535,17 +540,17 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
     final bool? discard = await showDialog<bool>(
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
-        title: const Text('放弃此次编辑？'),
-        content: const Text('尚未保存的调整、裁剪和涂鸦都会丢失，保险箱中的原图不会受影响。'),
+        title: Text(l10n(context).viewer_editor_discard_title),
+        content: Text(l10n(context).viewer_editor_discard_message),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('继续编辑'),
+            child: Text(l10n(context).viewer_editor_continue_editing),
           ),
           TextButton(
             key: const ValueKey<String>('editor.discard.confirm'),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('放弃'),
+            child: Text(l10n(context).viewer_editor_discard),
           ),
         ],
       ),
@@ -559,7 +564,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
     final int? handle = lib.currentHandle;
     final String? vaultDir = lib.vaultDir;
     if (handle == null || vaultDir == null) {
-      _showError('保险箱已锁定，无法保存编辑副本');
+      _showError(l10n(context).viewer_editor_save_locked);
       return;
     }
     final String sourceName = widget.entry.fileName;
@@ -573,13 +578,13 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
     // 保存前按文件头像素总数预检：超限直接提示，不进入渲染/加密写入流程。
     final String? limitError = editorSaveLimitError(original);
     if (limitError != null) {
-      _showError('保存失败：$limitError');
+      _showError(l10n(context).viewer_editor_save_error(limitError));
       return;
     }
     AppLockGuard.begin();
     setState(() {
       _saving = true;
-      _saveStage = '正在渲染全分辨率图像…';
+      _saveStage = l10n(context).viewer_editor_stage_render;
     });
     Entry? saved;
     try {
@@ -592,9 +597,16 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
       );
       if (!mounted) return;
       if (lib.currentHandle != handle) {
-        throw StateError('保险箱已锁定，编辑结果未保存');
+        // 保存中途保险箱被锁：直接提示并留在编辑器（不抛 StateError，
+        // 避免 toString() 的 "Bad state: " 前缀进入用户可见文案）。
+        setState(() {
+          _saving = false;
+          _saveStage = '';
+        });
+        _showError(l10n(context).viewer_editor_save_interrupted);
+        return;
       }
-      setState(() => _saveStage = '正在加密写入保险箱…');
+      setState(() => _saveStage = l10n(context).viewer_editor_stage_encrypt);
       final ImportService svc = ImportService.fromSettings(
         core: CbxCore.instance(),
         vaultDir: vaultDir,
@@ -619,7 +631,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
           _saving = false;
           _saveStage = '';
         });
-        _showError('保存失败：$e');
+        _showError(l10n(context).viewer_editor_save_error(e.toString()));
       }
     } finally {
       AppLockGuard.end();
@@ -692,7 +704,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
         children: <Widget>[
           IconButton(
             key: const ValueKey<String>('editor.back'),
-            tooltip: '返回',
+            tooltip: l10n(context).viewer_editor_back,
             onPressed: _saving
                 ? null
                 : () {
@@ -709,9 +721,12 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const Text(
-                  '编辑图片',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                Text(
+                  l10n(context).viewer_edit_image,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
                 Text(
                   widget.entry.fileName,
@@ -724,13 +739,13 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
           ),
           IconButton(
             key: const ValueKey<String>('editor.undo'),
-            tooltip: '撤销',
+            tooltip: l10n(context).viewer_editor_undo,
             onPressed: _canUndo && !_rendering ? _undo : null,
             icon: const Icon(Icons.undo_rounded),
           ),
           IconButton(
             key: const ValueKey<String>('editor.redo'),
-            tooltip: '重做',
+            tooltip: l10n(context).viewer_editor_redo,
             onPressed: _canRedo && !_rendering ? _redo : null,
             icon: const Icon(Icons.redo_rounded),
           ),
@@ -742,7 +757,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               minimumSize: const Size(64, 40),
             ),
-            child: const Text('保存'),
+            child: Text(l10n(context).viewer_editor_save),
           ),
           const SizedBox(width: 6),
         ],
@@ -773,7 +788,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
                 ),
                 const SizedBox(height: DsSpace.md),
                 Text(
-                  _fatalError ?? '图片不可用',
+                  _fatalError ?? l10n(context).viewer_editor_unavailable,
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white70, height: 1.5),
                 ),
@@ -784,7 +799,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
                     foregroundColor: Colors.white,
                     side: const BorderSide(color: Colors.white38),
                   ),
-                  child: const Text('重试'),
+                  child: Text(l10n(context).viewer_editor_retry),
                 ),
               ],
             ),
@@ -899,13 +914,22 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
   }
 
   Widget _buildToolTabs() {
+    final strings = l10n(context);
     final List<(_EditorTool, IconData, String)> tabs =
         <(_EditorTool, IconData, String)>[
-          (_EditorTool.adjust, Icons.tune_rounded, '调整'),
-          (_EditorTool.filter, Icons.auto_awesome_outlined, '滤镜'),
-          (_EditorTool.crop, Icons.crop_rounded, '裁剪'),
-          (_EditorTool.draw, Icons.brush_rounded, '涂鸦'),
-          (_EditorTool.transform, Icons.rotate_right_rounded, '旋转'),
+          (_EditorTool.adjust, Icons.tune_rounded, strings.viewer_editor_tool_adjust),
+          (
+            _EditorTool.filter,
+            Icons.auto_awesome_outlined,
+            strings.viewer_editor_tool_filter,
+          ),
+          (_EditorTool.crop, Icons.crop_rounded, strings.viewer_editor_tool_crop),
+          (_EditorTool.draw, Icons.brush_rounded, strings.viewer_editor_tool_draw),
+          (
+            _EditorTool.transform,
+            Icons.rotate_right_rounded,
+            strings.viewer_editor_tool_transform,
+          ),
         ];
     return Container(
       height: 58,
@@ -983,6 +1007,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
 
   Widget _buildAdjustPanel() {
     Widget slider(
+      String keyName,
       String label,
       double value,
       ValueChanged<double> onChanged,
@@ -1007,7 +1032,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
             ),
             Expanded(
               child: Slider(
-                key: ValueKey<String>('editor.adjust.$label'),
+                key: ValueKey<String>('editor.adjust.$keyName'),
                 value: value,
                 min: -100,
                 max: 100,
@@ -1041,9 +1066,12 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
       children: <Widget>[
         Row(
           children: <Widget>[
-            const Text(
-              '色彩调整',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            Text(
+              l10n(context).viewer_editor_color_adjust,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             const Spacer(),
             TextButton(
@@ -1054,7 +1082,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
                       setState(() => _adjust = const ImageAdjustments());
                       _rememberAdjustmentChange();
                     },
-              child: const Text('重置'),
+              child: Text(l10n(context).viewer_editor_adjust_reset),
             ),
           ],
         ),
@@ -1064,25 +1092,29 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
             physics: const ClampingScrollPhysics(),
             children: <Widget>[
               slider(
-                '亮度',
+                'brightness',
+                l10n(context).viewer_editor_adjust_brightness,
                 _adjust.brightness,
                 (double v) => _adjust = _adjust.copyWith(brightness: v),
                 Icons.wb_sunny_outlined,
               ),
               slider(
-                '对比度',
+                'contrast',
+                l10n(context).viewer_editor_adjust_contrast,
                 _adjust.contrast,
                 (double v) => _adjust = _adjust.copyWith(contrast: v),
                 Icons.contrast_rounded,
               ),
               slider(
-                '饱和度',
+                'saturation',
+                l10n(context).viewer_editor_adjust_saturation,
                 _adjust.saturation,
                 (double v) => _adjust = _adjust.copyWith(saturation: v),
                 Icons.water_drop_outlined,
               ),
               slider(
-                '色温',
+                'warmth',
+                l10n(context).viewer_editor_adjust_warmth,
                 _adjust.warmth,
                 (double v) => _adjust = _adjust.copyWith(warmth: v),
                 Icons.thermostat_rounded,
@@ -1098,9 +1130,9 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        const Text(
-          '滤镜',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+        Text(
+          l10n(context).viewer_editor_tool_filter,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: DsSpace.sm),
         Expanded(
@@ -1204,20 +1236,25 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
   }
 
   Widget _buildCropPanel() {
-    final List<(String, double)> ratios = <(String, double)>[
-      ('自由', 0),
-      ('1:1', 1),
-      ('4:3', 4 / 3),
-      ('3:4', 3 / 4),
-      ('16:9', 16 / 9),
-      ('原始', _previewWidth / _previewHeight),
+    final strings = l10n(context);
+    final List<(String, String, double)> ratios = <(String, String, double)>[
+      ('free', strings.viewer_editor_crop_free, 0),
+      ('1:1', '1:1', 1),
+      ('4:3', '4:3', 4 / 3),
+      ('3:4', '3:4', 3 / 4),
+      ('16:9', '16:9', 16 / 9),
+      (
+        'original',
+        strings.viewer_editor_crop_original,
+        _previewWidth / _previewHeight,
+      ),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        const Text(
-          '裁剪比例',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+        Text(
+          l10n(context).viewer_editor_crop_ratio_title,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: DsSpace.sm),
         SizedBox(
@@ -1227,12 +1264,12 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
             itemCount: ratios.length,
             separatorBuilder: (_, _) => const SizedBox(width: DsSpace.sm),
             itemBuilder: (BuildContext _, int i) {
-              final (String label, double value) = ratios[i];
+              final (String keyName, String label, double value) = ratios[i];
               final bool selected =
                   (value == 0 && _cropAspect == 0) ||
                   (value > 0 && (_cropAspect - value).abs() < 0.001);
               return _choicePill(
-                key: ValueKey<String>('editor.crop.ratio.$label'),
+                key: ValueKey<String>('editor.crop.ratio.$keyName'),
                 label: label,
                 selected: selected,
                 onTap: () => _setCropAspect(value),
@@ -1242,7 +1279,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
         ),
         const SizedBox(height: DsSpace.sm),
         Text(
-          '拖动四角调整范围，拖动框内移动位置。',
+          l10n(context).viewer_editor_crop_hint,
           style: TextStyle(fontSize: 11.5, color: DsColors.textTertiary),
         ),
         const Spacer(),
@@ -1252,7 +1289,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
               child: OutlinedButton(
                 key: const ValueKey<String>('editor.crop.cancel'),
                 onPressed: _rendering ? null : _cancelCrop,
-                child: const Text('取消'),
+                child: Text(l10n(context).common_cancel),
               ),
             ),
             const SizedBox(width: DsSpace.md),
@@ -1262,7 +1299,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
                 key: const ValueKey<String>('editor.crop.apply'),
                 onPressed: _rendering ? null : _confirmCrop,
                 icon: const Icon(Icons.check_rounded, size: 18),
-                label: const Text('应用裁剪'),
+                label: Text(l10n(context).viewer_editor_crop_apply),
               ),
             ),
           ],
@@ -1272,14 +1309,18 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
   }
 
   Widget _buildDrawPanel() {
+    final strings = l10n(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Row(
           children: <Widget>[
-            const Text(
-              '画笔颜色',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            Text(
+              strings.viewer_editor_brush_color,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             const SizedBox(width: DsSpace.md),
             Expanded(
@@ -1328,15 +1369,22 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
         const SizedBox(height: DsSpace.md),
         Row(
           children: <Widget>[
-            const Text(
-              '笔触粗细',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            Text(
+              strings.viewer_editor_brush_size,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             const SizedBox(width: DsSpace.md),
             for (int i = 0; i < _brushSizes.length; i++) ...<Widget>[
               _choicePill(
                 key: ValueKey<String>('editor.brush.size.$i'),
-                label: <String>['细', '中', '粗'][i],
+                label: <String>[
+                  strings.viewer_editor_brush_thin,
+                  strings.viewer_editor_brush_medium,
+                  strings.viewer_editor_brush_thick,
+                ][i],
                 selected: _brushWidth == _brushSizes[i],
                 onTap: () => setState(() => _brushWidth = _brushSizes[i]),
               ),
@@ -1346,7 +1394,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
         ),
         const SizedBox(height: DsSpace.md),
         Text(
-          '在图片上拖动即可涂鸦；松开完成一笔，可用右上角撤销/重做。',
+          l10n(context).viewer_editor_draw_hint,
           style: TextStyle(
             fontSize: 11.5,
             height: 1.5,
@@ -1380,7 +1428,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
               child: action(
                 const ValueKey<String>('editor.transform.rotateLeft'),
                 Icons.rotate_left_rounded,
-                '向左旋转 90°',
+                l10n(context).viewer_editor_rotate_left,
                 () => unawaited(_rotate(3)),
               ),
             ),
@@ -1389,7 +1437,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
               child: action(
                 const ValueKey<String>('editor.transform.rotateRight'),
                 Icons.rotate_right_rounded,
-                '向右旋转 90°',
+                l10n(context).viewer_editor_rotate_right,
                 () => unawaited(_rotate(1)),
               ),
             ),
@@ -1402,7 +1450,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
               child: action(
                 const ValueKey<String>('editor.transform.flipH'),
                 Icons.flip_rounded,
-                '水平翻转',
+                l10n(context).viewer_editor_flip_h,
                 () => unawaited(_flip(horizontal: true)),
               ),
             ),
@@ -1411,7 +1459,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
               child: action(
                 const ValueKey<String>('editor.transform.flipV'),
                 Icons.flip_camera_android_outlined,
-                '垂直翻转',
+                l10n(context).viewer_editor_flip_v,
                 () => unawaited(_flip(horizontal: false)),
               ),
             ),
@@ -1419,7 +1467,7 @@ class _ImageEditorPageState extends ConsumerState<ImageEditorPage> {
         ),
         const SizedBox(height: DsSpace.md),
         Text(
-          '旋转与翻转可任意组合；原图保持不变，保存时生成新的加密副本。',
+          l10n(context).viewer_editor_transform_hint,
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 11.5, color: DsColors.textTertiary),
         ),
@@ -1548,9 +1596,12 @@ class _SavingOverlay extends StatelessWidget {
             children: <Widget>[
               const CircularProgressIndicator(),
               const SizedBox(height: DsSpace.lg),
-              const Text(
-                '正在保存编辑副本',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              Text(
+                l10n(context).viewer_editor_saving_title,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
               const SizedBox(height: DsSpace.sm),
               Text(
@@ -1560,7 +1611,7 @@ class _SavingOverlay extends StatelessWidget {
               ),
               const SizedBox(height: DsSpace.sm),
               Text(
-                '原图不会被覆盖。',
+                l10n(context).viewer_editor_saving_note,
                 style: TextStyle(fontSize: 11.5, color: DsColors.textTertiary),
               ),
             ],

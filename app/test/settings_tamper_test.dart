@@ -9,7 +9,7 @@ void main() {
       final AppSettings s = AppSettings();
       final Map<String, dynamic> j = s.toJson();
       expect(AppSettings.allKeys.toSet(), j.keys.toSet()..remove('schema'));
-      expect(AppSettings.allKeys.length, 66);
+      expect(AppSettings.allKeys.length, 67);
       expect(s.themeMode, 'light');
       expect(s.glassStyle, 'lite');
       expect(s.gridColumns, 3);

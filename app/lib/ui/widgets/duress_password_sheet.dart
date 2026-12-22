@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/vault_controller.dart';
 import '../../security/ime_guard.dart';
 import '../../security/password_policy.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_button.dart';
 import '../theme/ds_tokens.dart';
 import 'secret_field.dart';
@@ -14,11 +15,16 @@ String? validateDuressPassword({
   required String password,
   required String confirm,
 }) {
-  if (password.isEmpty) return '请输入胁迫密码';
-  if (password.runes.length < kMinDuressPasswordLength) {
-    return '胁迫密码至少 $kMinDuressPasswordLength 位';
+  if (password.isEmpty) {
+    return gL10n?.password_duress_required ?? '请输入胁迫密码';
   }
-  if (password != confirm) return '两次输入的胁迫密码不一致';
+  if (password.runes.length < kMinDuressPasswordLength) {
+    return gL10n?.data_duress_min_length(kMinDuressPasswordLength) ??
+        '胁迫密码至少 $kMinDuressPasswordLength 位';
+  }
+  if (password != confirm) {
+    return gL10n?.password_duress_mismatch ?? '两次输入的胁迫密码不一致';
+  }
   return null;
 }
 
@@ -68,12 +74,20 @@ class _DuressPasswordSheetState extends ConsumerState<DuressPasswordSheet> {
       _pw.clear();
       _pw2.clear();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(wasEnabled ? '胁迫密码已更新' : '胁迫密码已启用')),
+        SnackBar(
+          content: Text(
+            wasEnabled
+                ? l10n(context).password_duress_updated
+                : l10n(context).password_duress_enabled,
+          ),
+        ),
       );
       Navigator.of(context).pop();
     } else {
       setState(
-        () => _error = ref.read(vaultControllerProvider).lastError ?? '设置失败',
+        () => _error =
+            ref.read(vaultControllerProvider).lastError ??
+            l10n(context).data_set_failed,
       );
     }
   }
@@ -82,21 +96,20 @@ class _DuressPasswordSheetState extends ConsumerState<DuressPasswordSheet> {
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
-        title: const Text('关闭胁迫密码？'),
-        content: const Text(
-          '之后输入这个密码会作为普通错误密码处理，不再进入空的保险箱。'
-          '独立的诱饵保险箱内容会一并清除；真实主密码、恢复密钥和真实数据都不会改变。',
+        title: Text(l10n(context).password_duress_clear_title),
+        content: Text(
+          l10n(context).password_duress_clear_content,
         ),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
+            child: Text(l10n(context).common_cancel),
           ),
           TextButton(
             key: const ValueKey('duress.clear.confirm'),
             onPressed: () => Navigator.of(dialogContext).pop(true),
             style: TextButton.styleFrom(foregroundColor: DsColors.danger),
-            child: const Text('确认关闭'),
+            child: Text(l10n(context).password_confirm_close),
           ),
         ],
       ),
@@ -109,12 +122,15 @@ class _DuressPasswordSheetState extends ConsumerState<DuressPasswordSheet> {
     if (ok) {
       _pw.clear();
       _pw2.clear();
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('胁迫密码已关闭')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n(context).password_duress_cleared)),
+      );
       Navigator.of(context).pop();
     } else {
       setState(
-        () => _error = ref.read(vaultControllerProvider).lastError ?? '关闭失败',
+        () => _error =
+            ref.read(vaultControllerProvider).lastError ??
+            l10n(context).data_close_failed,
       );
     }
   }
@@ -133,8 +149,8 @@ class _DuressPasswordSheetState extends ConsumerState<DuressPasswordSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             SettingSheetHeader(
-              title: '胁迫密码',
-              description: '用于被胁迫时进入独立的保险箱；它不能用于找回真实数据。',
+              title: l10n(context).security_duress_title,
+              description: l10n(context).password_duress_desc,
               trailing: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
@@ -144,7 +160,9 @@ class _DuressPasswordSheetState extends ConsumerState<DuressPasswordSheet> {
                   borderRadius: BorderRadius.circular(DsRadius.pill),
                 ),
                 child: Text(
-                  enabled ? '已启用' : '未启用',
+                  enabled
+                      ? l10n(context).security_status_enabled
+                      : l10n(context).security_status_disabled,
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
@@ -165,10 +183,12 @@ class _DuressPasswordSheetState extends ConsumerState<DuressPasswordSheet> {
                 children: <Widget>[
                   Text(
                     enabled
-                        ? '输入新的胁迫密码可更新当前设置；更新会重置独立诱饵保险箱中的内容。'
-                              '它应与主密码明显不同，至少 $kMinDuressPasswordLength 位；忘记后无法找回。'
-                        : '请设置至少 $kMinDuressPasswordLength 位、与主密码不同的胁迫密码。'
-                              '输入它会打开一个独立的诱饵保险箱，可正常导入自己的内容；真实索引、文件与密钥都不会打开。',
+                        ? l10n(
+                            context,
+                          ).password_duress_update_hint(kMinDuressPasswordLength)
+                        : l10n(
+                            context,
+                          ).password_duress_create_hint(kMinDuressPasswordLength),
                     style: TextStyle(
                       fontSize: 12.5,
                       color: DsColors.textSecondary,
@@ -183,15 +203,21 @@ class _DuressPasswordSheetState extends ConsumerState<DuressPasswordSheet> {
                           key: const ValueKey('secret.duress.pw'),
                           controller: _pw,
                           hint: enabled
-                              ? '新的胁迫密码（至少 $kMinDuressPasswordLength 位）'
-                              : '胁迫密码（至少 $kMinDuressPasswordLength 位）',
+                              ? l10n(
+                                  context,
+                                ).password_duress_new_hint(
+                                  kMinDuressPasswordLength,
+                                )
+                              : l10n(
+                                  context,
+                                ).password_duress_hint(kMinDuressPasswordLength),
                           onChanged: (_) => setState(() => _error = null),
                         ),
                         const SizedBox(height: DsSpace.md),
                         SecretField(
                           key: const ValueKey('secret.duress.confirm'),
                           controller: _pw2,
-                          hint: '再次输入胁迫密码',
+                          hint: l10n(context).password_duress_confirm_hint,
                           textInputAction: TextInputAction.done,
                           onChanged: (_) => setState(() => _error = null),
                           onSubmitted: (_) =>
@@ -217,7 +243,9 @@ class _DuressPasswordSheetState extends ConsumerState<DuressPasswordSheet> {
                   const SizedBox(height: DsSpace.md),
                   DsButton(
                     key: const ValueKey('duress.submit'),
-                    label: enabled ? '更新胁迫密码' : '启用胁迫密码',
+                    label: enabled
+                        ? l10n(context).password_duress_update_btn
+                        : l10n(context).password_duress_enable_btn,
                     icon: Icons.privacy_tip_outlined,
                     loading: busy,
                     onPressed: busy ? null : () => _submit(wasEnabled: enabled),
@@ -228,7 +256,7 @@ class _DuressPasswordSheetState extends ConsumerState<DuressPasswordSheet> {
                       key: const ValueKey('duress.clear'),
                       onPressed: busy ? null : _clear,
                       icon: const Icon(Icons.link_off_rounded, size: 18),
-                      label: const Text('关闭并清除胁迫密码'),
+                      label: Text(l10n(context).password_duress_clear_btn),
                       style: TextButton.styleFrom(
                         foregroundColor: DsColors.danger,
                         padding: const EdgeInsets.symmetric(vertical: 12),

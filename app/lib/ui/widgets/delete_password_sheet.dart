@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/vault_controller.dart';
 import '../../security/ime_guard.dart';
 import '../../security/password_policy.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_button.dart';
 import '../theme/ds_tokens.dart';
 import 'secret_field.dart';
@@ -13,11 +14,16 @@ String? validateDeletePassword({
   required String password,
   required String confirm,
 }) {
-  if (password.isEmpty) return '请输入删除密码';
-  if (password.runes.length < kMinDuressPasswordLength) {
-    return '删除密码至少 $kMinDuressPasswordLength 位';
+  if (password.isEmpty) {
+    return gL10n?.password_delete_required ?? '请输入删除密码';
   }
-  if (password != confirm) return '两次输入的删除密码不一致';
+  if (password.runes.length < kMinDuressPasswordLength) {
+    return gL10n?.data_delete_min_length(kMinDuressPasswordLength) ??
+        '删除密码至少 $kMinDuressPasswordLength 位';
+  }
+  if (password != confirm) {
+    return gL10n?.password_delete_mismatch ?? '两次输入的删除密码不一致';
+  }
   return null;
 }
 
@@ -58,22 +64,24 @@ class _DeletePasswordSheetState extends ConsumerState<DeletePasswordSheet> {
     final bool? sure = await showDialog<bool>(
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
-        title: Text(wasEnabled ? '更新删除密码？' : '启用删除密码？'),
-        content: const Text(
-          '在锁屏输入删除密码会立即开始全量销毁真实主账号数据：真实保险库、独立诱饵库、'
-          '应用内备份、安全日志与设置；不可恢复，也无法用主密码/恢复密钥找回。\n\n'
-          '销毁先毁密钥材料再后台三遍覆写。界面会进入空壳诱饵且不显示任何销毁提示。',
+        title: Text(
+          wasEnabled
+              ? l10n(context).password_delete_update_confirm_title
+              : l10n(context).password_delete_enable_confirm_title,
+        ),
+        content: Text(
+          l10n(context).password_delete_confirm_content,
         ),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(l10n(context).common_cancel),
           ),
           TextButton(
             key: const ValueKey('delete.save.confirm'),
             onPressed: () => Navigator.of(ctx).pop(true),
             style: TextButton.styleFrom(foregroundColor: DsColors.danger),
-            child: const Text('我明白，保存'),
+            child: Text(l10n(context).password_delete_confirm_save),
           ),
         ],
       ),
@@ -87,12 +95,20 @@ class _DeletePasswordSheetState extends ConsumerState<DeletePasswordSheet> {
       _pw.clear();
       _pw2.clear();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(wasEnabled ? '删除密码已更新' : '删除密码已启用')),
+        SnackBar(
+          content: Text(
+            wasEnabled
+                ? l10n(context).password_delete_updated
+                : l10n(context).password_delete_enabled,
+          ),
+        ),
       );
       Navigator.of(context).pop();
     } else {
       setState(
-        () => _error = ref.read(vaultControllerProvider).lastError ?? '设置失败',
+        () => _error =
+            ref.read(vaultControllerProvider).lastError ??
+            l10n(context).data_set_failed,
       );
     }
   }
@@ -101,21 +117,20 @@ class _DeletePasswordSheetState extends ConsumerState<DeletePasswordSheet> {
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
-        title: const Text('关闭删除密码？'),
-        content: const Text(
-          '只会移除删除密码验证器，不会删除任何数据、备份或密钥。'
-          '之后输入这个密码将作为普通错误密码处理。',
+        title: Text(l10n(context).password_delete_clear_title),
+        content: Text(
+          l10n(context).password_delete_clear_content,
         ),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
+            child: Text(l10n(context).common_cancel),
           ),
           TextButton(
             key: const ValueKey('delete.clear.confirm'),
             onPressed: () => Navigator.of(dialogContext).pop(true),
             style: TextButton.styleFrom(foregroundColor: DsColors.danger),
-            child: const Text('确认关闭'),
+            child: Text(l10n(context).password_confirm_close),
           ),
         ],
       ),
@@ -128,12 +143,15 @@ class _DeletePasswordSheetState extends ConsumerState<DeletePasswordSheet> {
     if (ok) {
       _pw.clear();
       _pw2.clear();
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('删除密码已关闭')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n(context).password_delete_cleared)),
+      );
       Navigator.of(context).pop();
     } else {
       setState(
-        () => _error = ref.read(vaultControllerProvider).lastError ?? '关闭失败',
+        () => _error =
+            ref.read(vaultControllerProvider).lastError ??
+            l10n(context).data_close_failed,
       );
     }
   }
@@ -152,8 +170,8 @@ class _DeletePasswordSheetState extends ConsumerState<DeletePasswordSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             SettingSheetHeader(
-              title: '删除密码',
-              description: '输入即全量销毁主账号数据；界面伪装为空壳诱饵，不显示销毁提示。',
+              title: l10n(context).security_delete_password_title,
+              description: l10n(context).password_delete_desc,
               trailing: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
@@ -163,7 +181,9 @@ class _DeletePasswordSheetState extends ConsumerState<DeletePasswordSheet> {
                   borderRadius: BorderRadius.circular(DsRadius.pill),
                 ),
                 child: Text(
-                  enabled ? '已启用' : '未启用',
+                  enabled
+                      ? l10n(context).security_status_enabled
+                      : l10n(context).security_status_disabled,
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
@@ -192,10 +212,7 @@ class _DeletePasswordSheetState extends ConsumerState<DeletePasswordSheet> {
                       ),
                     ),
                     child: Text(
-                      '高风险：输入删除密码会永久销毁真实保险库、独立诱饵库、应用内备份、'
-                      '安全日志与设置；主密码与恢复密钥都无法找回。外部导出的文件不在控制范围。\n'
-                      '先毁密钥材料再后台三遍覆写（随机→零→随机）；过程中界面与普通诱饵一致，'
-                      '不显示进度/提示；即使被强杀，下次启动也会继续。',
+                      l10n(context).password_delete_risk_warning,
                       style: TextStyle(
                         fontSize: 12,
                         color: DsColors.danger,
@@ -206,9 +223,12 @@ class _DeletePasswordSheetState extends ConsumerState<DeletePasswordSheet> {
                   const SizedBox(height: DsSpace.lg),
                   Text(
                     enabled
-                        ? '输入新的删除密码可更新当前设置；不要与主密码、胁迫密码相同，至少 $kMinDuressPasswordLength 位。'
-                        : '请设置至少 $kMinDuressPasswordLength 位、与主密码/胁迫密码不同的删除密码。'
-                              '忘记后无法关闭（只能继续用主密码解锁后设置新的）。',
+                        ? l10n(
+                            context,
+                          ).password_delete_update_hint(kMinDuressPasswordLength)
+                        : l10n(
+                            context,
+                          ).password_delete_create_hint(kMinDuressPasswordLength),
                     style: TextStyle(
                       fontSize: 12.5,
                       color: DsColors.textSecondary,
@@ -223,15 +243,21 @@ class _DeletePasswordSheetState extends ConsumerState<DeletePasswordSheet> {
                           key: const ValueKey('secret.delete.pw'),
                           controller: _pw,
                           hint: enabled
-                              ? '新的删除密码（至少 $kMinDuressPasswordLength 位）'
-                              : '删除密码（至少 $kMinDuressPasswordLength 位）',
+                              ? l10n(
+                                  context,
+                                ).password_delete_new_hint(
+                                  kMinDuressPasswordLength,
+                                )
+                              : l10n(
+                                  context,
+                                ).password_delete_hint(kMinDuressPasswordLength),
                           onChanged: (_) => setState(() => _error = null),
                         ),
                         const SizedBox(height: DsSpace.md),
                         SecretField(
                           key: const ValueKey('secret.delete.confirm'),
                           controller: _pw2,
-                          hint: '再次输入删除密码',
+                          hint: l10n(context).password_delete_confirm_hint,
                           textInputAction: TextInputAction.done,
                           onChanged: (_) => setState(() => _error = null),
                           onSubmitted: (_) =>
@@ -257,7 +283,9 @@ class _DeletePasswordSheetState extends ConsumerState<DeletePasswordSheet> {
                   const SizedBox(height: DsSpace.md),
                   DsButton(
                     key: const ValueKey('delete.submit'),
-                    label: enabled ? '更新删除密码' : '启用删除密码',
+                    label: enabled
+                        ? l10n(context).password_delete_update_btn
+                        : l10n(context).password_delete_enable_btn,
                     icon: Icons.delete_forever_outlined,
                     loading: busy,
                     onPressed: busy ? null : () => _submit(wasEnabled: enabled),
@@ -268,7 +296,7 @@ class _DeletePasswordSheetState extends ConsumerState<DeletePasswordSheet> {
                       key: const ValueKey('delete.clear'),
                       onPressed: busy ? null : _clear,
                       icon: const Icon(Icons.link_off_rounded, size: 18),
-                      label: const Text('关闭删除密码（不会删除数据）'),
+                      label: Text(l10n(context).password_delete_clear_btn),
                       style: TextButton.styleFrom(
                         foregroundColor: DsColors.danger,
                         padding: const EdgeInsets.symmetric(vertical: 12),

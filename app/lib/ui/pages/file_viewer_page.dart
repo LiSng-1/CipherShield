@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/library_controller.dart';
 import '../../data/media_actions.dart';
 import '../../data/models.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_card.dart';
 import '../file_type_icons.dart';
 import '../theme/ds_tokens.dart';
@@ -37,9 +38,9 @@ class FileViewerPage extends ConsumerWidget {
     String? err;
     try {
       bytes = ref.read(libraryProvider.notifier).readObject(current);
-      if (bytes == null) err = '无法解密该条目';
+      if (bytes == null) err = l10n(context).viewer_item_undecryptable;
     } catch (e) {
-      err = '解密失败：$e';
+      err = l10n(context).viewer_decrypt_error(e.toString());
     }
     final String? text = bytes == null ? null : previewText(bytes);
     final bool isPdf =
@@ -58,12 +59,12 @@ class FileViewerPage extends ConsumerWidget {
         ),
         actions: [
           IconButton(
-            tooltip: '重命名',
+            tooltip: l10n(context).viewer_rename,
             onPressed: () => showRenameDialog(context, ref, current),
             icon: const Icon(Icons.edit_outlined),
           ),
           IconButton(
-            tooltip: '导出文件',
+            tooltip: l10n(context).viewer_export_file_tooltip,
             onPressed: () => exportEntryWithUi(context, ref, current),
             icon: const Icon(Icons.file_download_outlined),
           ),
@@ -125,12 +126,18 @@ class FileViewerPage extends ConsumerWidget {
                         ],
                       ),
                       const SizedBox(height: DsSpace.lg),
-                      _row('类型', '二进制文件 / 暂不支持内置预览'),
-                      _row('大小', _fmt(current.plainSize)),
-                      if (current.relPath != null)
-                        _row('来源路径', current.relPath!),
                       _row(
-                        '导入时间',
+                        l10n(context).viewer_info_type,
+                        l10n(context).viewer_info_binary_preview,
+                      ),
+                      _row(l10n(context).viewer_info_size, _fmt(current.plainSize)),
+                      if (current.relPath != null)
+                        _row(
+                          l10n(context).viewer_info_source_path,
+                          current.relPath!,
+                        ),
+                      _row(
+                        l10n(context).viewer_info_import_time,
                         DateTime.fromMillisecondsSinceEpoch(current.importedAt)
                             .toString()
                             .substring(0, 16),

@@ -5,6 +5,7 @@ import '../../data/library_controller.dart';
 import '../../data/app_settings.dart';
 import '../../data/models.dart';
 import '../../data/settings_provider.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_button.dart';
 import '../ds/ds_list_tile.dart';
 import '../ds/ds_misc.dart';
@@ -78,17 +79,18 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
             ),
             DsListTile(
               icon: Icons.photo_size_select_actual_outlined,
-              title: '设为封面',
+              title: l10n(ctx).album_set_cover,
               showChevron: false,
               onTap: () async {
                 Navigator.of(ctx).pop();
                 await ctl.setAlbumCover(album.id, e.id);
-                _toast('已设为「${album.name}」的封面');
+                if (!mounted) return;
+                _toast(l10n(context).album_set_cover_done(album.name));
               },
             ),
             DsListTile(
               icon: Icons.drive_file_move_outline,
-              title: '移动到其他相簿…',
+              title: l10n(ctx).album_move_to_other,
               showChevron: false,
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -99,25 +101,27 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
             ),
             DsListTile(
               icon: Icons.remove_circle_outline_rounded,
-              title: '移出本相簿',
-              subtitle: '不删除内容',
+              title: l10n(ctx).album_remove_from_album,
+              subtitle: l10n(ctx).album_remove_subtitle,
               showChevron: false,
               onTap: () async {
                 Navigator.of(ctx).pop();
                 await ctl.removeFromAlbum(album.id, <String>[e.id]);
-                _toast('已从「${album.name}」移出');
+                if (!mounted) return;
+                _toast(l10n(context).album_removed_snack(album.name));
               },
             ),
             DsListTile(
               icon: Icons.delete_outline_rounded,
-              title: '移入回收站',
+              title: l10n(ctx).trash_move_to,
               iconColor: DsColors.danger,
               iconBg: DsColors.dangerSoft,
               showChevron: false,
               onTap: () async {
                 Navigator.of(ctx).pop();
                 await ctl.moveToRecycle(<String>[e.id]);
-                _toast('已移入回收站');
+                if (!mounted) return;
+                _toast(l10n(context).trash_moved_toast);
               },
             ),
           ],
@@ -128,7 +132,7 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
 
   Future<void> _pickCover(Album album, List<Entry> entries) async {
     if (entries.isEmpty) {
-      _toast('相簿里还没有条目');
+      _toast(l10n(context).album_pick_cover_empty);
       return;
     }
     final AppSettings st = ref.read(settingsProvider);
@@ -154,8 +158,8 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
                 left: DsSpace.sm,
                 bottom: DsSpace.md,
               ),
-              child: const Text(
-                '从册内选封面',
+              child: Text(
+                l10n(ctx).album_pick_cover_title,
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
               ),
             ),
@@ -177,7 +181,8 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
                       await ref
                           .read(libraryProvider.notifier)
                           .setAlbumCover(album.id, e.id);
-                      _toast('已设为「${album.name}」的封面');
+                      if (!mounted) return;
+                      _toast(l10n(context).album_set_cover_done(album.name));
                     },
                     child: Container(
                       decoration: BoxDecoration(
@@ -228,7 +233,7 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
                 DsSpace.sm,
               ),
               child: Text(
-                '${album.name} · ${entries.length} 项',
+                l10n(ctx).album_menu_summary(entries.length, album.name),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -240,7 +245,7 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
             ),
             DsListTile(
               icon: Icons.edit_outlined,
-              title: '重命名相簿',
+              title: l10n(ctx).album_rename_title,
               showChevron: false,
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -249,7 +254,7 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
             ),
             DsListTile(
               icon: Icons.photo_size_select_actual_outlined,
-              title: '从册内选封面',
+              title: l10n(ctx).album_pick_cover_title,
               showChevron: false,
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -258,18 +263,19 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
             ),
             DsListTile(
               icon: Icons.auto_awesome_mosaic_outlined,
-              title: '恢复自动封面',
+              title: l10n(ctx).album_restore_auto_cover,
               showChevron: false,
               onTap: () async {
                 Navigator.of(ctx).pop();
                 await ctl.setAlbumCover(album.id, null);
-                _toast('已恢复自动封面');
+                if (!mounted) return;
+                _toast(l10n(context).album_restore_auto_cover_done);
               },
             ),
             DsListTile(
               icon: Icons.cleaning_services_outlined,
-              title: '对此相簿查重',
-              subtitle: '仅检查本相簿内的条目',
+              title: l10n(ctx).album_dedup_this,
+              subtitle: l10n(ctx).album_dedup_this_subtitle,
               showChevron: false,
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -283,8 +289,8 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
             ),
             DsListTile(
               icon: Icons.delete_outline_rounded,
-              title: '删除相簿',
-              subtitle: '只解除关联，不删除内容',
+              title: l10n(ctx).album_delete,
+              subtitle: l10n(ctx).album_delete_subtitle,
               iconColor: DsColors.danger,
               iconBg: DsColors.dangerSoft,
               showChevron: false,
@@ -328,8 +334,8 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
         appBar: AppBar(
           backgroundColor: DsColors.bg,
           surfaceTintColor: Colors.transparent,
-          title: const Text(
-            '相簿',
+          title: Text(
+            l10n(context).album_title,
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
           ),
         ),
@@ -340,11 +346,11 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
             DsSpace.lg,
             100,
           ),
-          children: const [
+          children: [
             DsEmptyState(
               icon: Icons.photo_album_outlined,
-              title: '相簿不存在',
-              message: '该相簿可能已被删除。',
+              title: l10n(context).album_not_found_title,
+              message: l10n(context).album_not_found_message,
             ),
           ],
         ),
@@ -362,14 +368,14 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
         backgroundColor: DsColors.bg,
         surfaceTintColor: Colors.transparent,
         title: Text(
-          '相簿 › ${current.name}',
+          l10n(context).album_detail_title(current.name),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
         ),
         actions: [
           IconButton(
-            tooltip: '相簿管理',
+            tooltip: l10n(context).album_manage_tooltip,
             onPressed: () => _manage(current, entries),
             icon: const Icon(Icons.more_horiz_rounded),
           ),
@@ -386,10 +392,10 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
               children: [
                 DsEmptyState(
                   icon: Icons.photo_album_outlined,
-                  title: '相簿里还没有内容',
-                  message: '在图片或视频页长按条目 →「添加到相簿」，或在查看器菜单里添加到该相簿。',
+                  title: l10n(context).album_empty_detail_title,
+                  message: l10n(context).album_empty_detail_message,
                   action: DsButton(
-                    label: '返回相簿总览',
+                    label: l10n(context).album_back_to_overview,
                     expand: false,
                     tone: DsButtonTone.tonal,
                     onPressed: () => Navigator.of(context).maybePop(),
@@ -413,7 +419,10 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
                   child: Row(
                     children: [
                       Text(
-                        '${entries.length} 项 · ${_fmtBytes(totalBytes)}',
+                        l10n(context).album_stats_line(
+                          entries.length,
+                          _fmtBytes(totalBytes),
+                        ),
                         style: TextStyle(
                           fontSize: 12.5,
                           color: DsColors.textSecondary,
@@ -421,7 +430,7 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
                       ),
                       const Spacer(),
                       Text(
-                        '长按条目可设为封面 / 移出',
+                        l10n(context).album_entry_longpress_hint,
                         style: TextStyle(
                           fontSize: 12,
                           color: DsColors.textTertiary,
@@ -527,8 +536,8 @@ class _AlbumDetailPageState extends ConsumerState<AlbumDetailPage> {
                                       DsRadius.pill,
                                     ),
                                   ),
-                                  child: const Text(
-                                    '封面',
+                                  child: Text(
+                                    l10n(context).album_cover_badge,
                                     style: TextStyle(
                                       fontSize: 10.5,
                                       color: Colors.white,

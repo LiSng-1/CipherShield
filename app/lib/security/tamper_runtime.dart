@@ -20,6 +20,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/l10n.dart';
 import 'integrity_check.dart';
 import 'security_log.dart';
 import 'tamper_response.dart';
@@ -78,20 +79,28 @@ String? startupTamperWarningFor(TamperDecision d) {
   if (d.action == TamperAction.destroy) return null;
   switch (d.stateKind) {
     case TamperStateKind.invalid:
-      return '防篡改状态校验失败（可能被修改、损坏或密钥丢失）：环境提示计数已暂停，密码解锁不受影响；请在设置中重置防篡改保护';
+      return gL10n?.data_tamper_state_invalid ??
+          '防篡改状态校验失败（可能被修改、损坏或密钥丢失）：环境提示计数已暂停，密码解锁不受影响；请在设置中重置防篡改保护';
     case TamperStateKind.unavailable:
-      return '防篡改状态暂时无法校验（系统密钥服务不可用）：环境提示计数已暂停，密码解锁不受影响；请稍后重启或重置防篡改保护';
+      return gL10n?.data_tamper_state_unavailable ??
+          '防篡改状态暂时无法校验（系统密钥服务不可用）：环境提示计数已暂停，密码解锁不受影响；请稍后重启或重置防篡改保护';
     case TamperStateKind.firstRun:
     case TamperStateKind.valid:
       if (d.action == TamperAction.warn) {
         return d.persistFailed
-            ? '环境提示（${d.signature ?? 'unknown'}）：检测到可疑环境特征（如 root/调试/模拟器），结果仅供参考，不保证 100% 准确；本次未能写入提示状态，不影响密码解锁与数据'
+            ? (gL10n?.data_tamper_env_warn_persist_failed(
+                    d.signature ?? 'unknown') ??
+                '环境提示（${d.signature ?? 'unknown'}）：检测到可疑环境特征（如 root/调试/模拟器），结果仅供参考，不保证 100% 准确；本次未能写入提示状态，不影响密码解锁与数据')
             : (d.strikes >= 2
-                ? '环境提示（${d.signature ?? 'unknown'}）：多次冷启动（2 次及以上）检测到同类环境特征；结果仅供参考，不保证 100% 准确，不影响密码解锁与数据'
-                : '环境提示（${d.signature ?? 'unknown'}）：检测到可疑环境特征（如 root/调试/模拟器）；结果仅供参考，不保证 100% 准确，不影响密码解锁与数据');
+                ? (gL10n?.data_tamper_env_warn_repeat(
+                        d.signature ?? 'unknown') ??
+                    '环境提示（${d.signature ?? 'unknown'}）：多次冷启动（2 次及以上）检测到同类环境特征；结果仅供参考，不保证 100% 准确，不影响密码解锁与数据')
+                : (gL10n?.data_tamper_env_warn(d.signature ?? 'unknown') ??
+                    '环境提示（${d.signature ?? 'unknown'}）：检测到可疑环境特征（如 root/调试/模拟器）；结果仅供参考，不保证 100% 准确，不影响密码解锁与数据'));
       }
       if (d.persistFailed) {
-        return '环境提示状态更新失败：本次未能清除提示计数；不影响密码解锁或保险库数据；如重启后仍出现，请在设置中重置防篡改保护';
+        return gL10n?.data_tamper_clear_persist_failed ??
+            '环境提示状态更新失败：本次未能清除提示计数；不影响密码解锁或保险库数据；如重启后仍出现，请在设置中重置防篡改保护';
       }
       return null;
   }

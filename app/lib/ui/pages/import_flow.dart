@@ -12,6 +12,7 @@ import '../../data/library_controller.dart';
 import '../../data/models.dart';
 import '../../data/saf_import.dart';
 import '../../data/settings_provider.dart';
+import '../../l10n/l10n.dart';
 import '../../security/app_lock.dart';
 import '../../security/security_log.dart';
 import '../ds/ds_button.dart';
@@ -178,8 +179,11 @@ Future<void> showImportResultSheet(
   String source,
   ImportOutcome out,
 ) {
-  final String msg =
-      '成功 ${out.imported.length}，隔离 ${out.quarantined.length}，失败 ${out.errors.length}';
+  final String msg = l10n(context).home_import_result_summary(
+    out.errors.length,
+    out.imported.length,
+    out.quarantined.length,
+  );
   return showDsSheet<void>(
     context: context,
     builder: (ctx) => Padding(
@@ -188,13 +192,13 @@ Future<void> showImportResultSheet(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            '导入结果',
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+          Text(
+            l10n(context).home_import_result_title,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: DsSpace.md),
           Text(
-            '来源：$source',
+            l10n(context).home_import_result_source(source),
             style: TextStyle(fontSize: 12.5, color: DsColors.textSecondary),
           ),
           const SizedBox(height: DsSpace.sm),
@@ -205,19 +209,26 @@ Future<void> showImportResultSheet(
           if (out.quarantined.isNotEmpty) ...[
             const SizedBox(height: DsSpace.sm),
             Text(
-              '隔离（manifest 校验不符）：${out.quarantined.join('、')}',
+              l10n(context).home_import_result_quarantined(
+                out.quarantined.join('、'),
+              ),
               style: TextStyle(fontSize: 12.5, color: DsColors.danger),
             ),
           ],
           if (out.errors.isNotEmpty) ...[
             const SizedBox(height: DsSpace.xs),
             Text(
-              '失败：${out.errors.take(4).join('；')}',
+              l10n(context).home_import_result_failed(
+                out.errors.take(4).join('；'),
+              ),
               style: TextStyle(fontSize: 12, color: DsColors.textSecondary),
             ),
           ],
           const SizedBox(height: DsSpace.lg),
-          DsButton(label: '好的', onPressed: () => Navigator.of(ctx).pop()),
+          DsButton(
+            label: l10n(ctx).home_import_result_ok,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
         ],
       ),
     ),
@@ -285,7 +296,11 @@ class _OriginalDeleteSheetState extends State<OriginalDeleteSheet> {
       final PermissionStatusSnapshot ps = await PermissionBridge.instance
           .status();
       if (ps.legacyStorageApplicable && !ps.legacyStorageGranted) {
-        if (mounted) setState(() => _current = '申请旧版存储读写权限…');
+        if (mounted) {
+          setState(() {
+            _current = l10n(context).home_delete_request_permission;
+          });
+        }
         final bool granted = await PermissionBridge.instance
             .requestLegacyStorage();
         if (!granted) _legacyStorageDenied = true;
@@ -303,7 +318,11 @@ class _OriginalDeleteSheetState extends State<OriginalDeleteSheet> {
         if (f.uri != null && isMediaConsentDeleteUri(f.uri!)) f.uri!,
     ];
     if (mediaUris.isNotEmpty) {
-      if (mounted) setState(() => _current = '等待系统确认删除原文件…');
+      if (mounted) {
+        setState(() {
+          _current = l10n(context).home_delete_waiting_consent;
+        });
+      }
       final DeleteConsentResult res = await SafBridge.instance
           .deleteMediaWithConsent(mediaUris);
       if (mounted) setState(() => _current = null);
@@ -405,13 +424,13 @@ class _OriginalDeleteSheetState extends State<OriginalDeleteSheet> {
           ),
         ),
         const SizedBox(height: DsSpace.lg),
-        const Text(
-          '导入完成',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+        Text(
+          l10n(context).home_delete_title,
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: DsSpace.sm),
         Text(
-          '是否删除设备上的 $total 个原文件？\n删除后保险箱以外的副本将无法恢复。',
+          l10n(context).home_delete_ask(total),
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 13.5,
@@ -421,23 +440,21 @@ class _OriginalDeleteSheetState extends State<OriginalDeleteSheet> {
         ),
         const SizedBox(height: DsSpace.xl),
         DsButton(
-          label: '保留原文件',
+          label: l10n(context).home_delete_keep,
           icon: Icons.copy_all_outlined,
           tone: DsButtonTone.tonal,
           onPressed: () => Navigator.of(context).pop(),
         ),
         const SizedBox(height: DsSpace.sm),
         DsButton(
-          label: '删除原文件（$total）',
+          label: l10n(context).home_delete_remove(total),
           icon: Icons.delete_outline_rounded,
           tone: DsButtonTone.danger,
           onPressed: _startDelete,
         ),
         const SizedBox(height: DsSpace.sm),
         Text(
-          '删除相册媒体 / 下载等文件时，系统会弹出删除确认框，请选择允许；'
-          'Android 10 及以下会先申请旧版存储权限。'
-          '只读的云盘/文档来源可能无法删除。',
+          l10n(context).home_delete_consent_note,
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 11.5, color: DsColors.textTertiary),
         ),
@@ -451,10 +468,10 @@ class _OriginalDeleteSheetState extends State<OriginalDeleteSheet> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
-          '正在删除原文件',
+        Text(
+          l10n(context).home_delete_in_progress,
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: DsSpace.lg),
         ClipRRect(
@@ -463,7 +480,7 @@ class _OriginalDeleteSheetState extends State<OriginalDeleteSheet> {
         ),
         const SizedBox(height: DsSpace.md),
         Text(
-          '$_done / $total',
+          l10n(context).home_delete_progress(_done, total),
           textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
         ),
@@ -495,15 +512,20 @@ class _OriginalDeleteSheetState extends State<OriginalDeleteSheet> {
         ),
         const SizedBox(height: DsSpace.md),
         Text(
-          allOk ? '已删除 $_deleted 个原文件' : '原文件清理结果',
+          allOk
+              ? l10n(context).home_delete_done_all(_deleted)
+              : l10n(context).home_delete_result_title,
           textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: DsSpace.sm),
         Text(
           allOk
-              ? '共 $total 个原文件已清理，保险箱中的加密数据不受影响。'
-              : '已删除 $_deleted 个，未能删除 ${_failed.length} 个。',
+              ? l10n(context).home_delete_summary_ok(total)
+              : l10n(context).home_delete_summary_partial(
+                  _deleted,
+                  _failed.length,
+                ),
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 13.5,
@@ -514,21 +536,25 @@ class _OriginalDeleteSheetState extends State<OriginalDeleteSheet> {
         if (_failed.isNotEmpty) ...[
           const SizedBox(height: DsSpace.md),
           Text(
-            '未删除：${_failed.take(4).join('、')}${_failed.length > 4 ? ' 等' : ''}',
+            l10n(context).home_delete_failed_list(
+              _failed.length > 4
+                  ? '${_failed.take(4).join('、')} ${l10n(context).home_delete_failed_more}'
+                  : _failed.take(4).join('、'),
+            ),
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, color: DsColors.textSecondary),
           ),
           const SizedBox(height: DsSpace.xs),
           Text(
             _legacyStorageDenied
-                ? '未获得旧版存储权限；原文件已保留，可到「设置 → 权限管理」开启后重试，或在系统相册 / 文件管理中手动删除。'
+                ? l10n(context).home_delete_hint_legacy_denied
                 : _consentCancelled && _consentNotStarted
-                ? '你已在系统删除确认中选择保留（原文件已保留）；另有来源的系统删除确认未能发起，请在系统相册 / 文件管理中手动删除。'
+                ? l10n(context).home_delete_hint_consent_both
                 : _consentCancelled
-                ? '你已在系统删除确认中选择保留，原文件未删除；可稍后重试或在系统相册 / 文件管理中手动删除。'
+                ? l10n(context).home_delete_hint_consent_cancelled
                 : _consentNotStarted
-                ? '系统删除确认未能发起（来源或系统不支持），已尝试直接删除；仍未删除的请在系统相册 / 文件管理中手动删除。'
-                : '未能删除的文件可能没有写入授权，或来源仅支持只读；请在系统相册 / 文件管理中手动删除。',
+                ? l10n(context).home_delete_hint_consent_not_started
+                : l10n(context).home_delete_hint_generic,
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 11.5,
@@ -538,7 +564,10 @@ class _OriginalDeleteSheetState extends State<OriginalDeleteSheet> {
           ),
         ],
         const SizedBox(height: DsSpace.xl),
-        DsButton(label: '完成', onPressed: () => Navigator.of(context).pop()),
+        DsButton(
+          label: l10n(context).common_done,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
       ],
     );
   }

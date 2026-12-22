@@ -14,7 +14,12 @@
 /// 升级迁移：旧配置没有 `failPolicy` 字段时一律迁移为 [FailPolicy.lock]
 /// （安全取舍已拍板：防 DoS 优先，旧自毁用户也改为锁定）；旧 `selfDestructEnabled`
 /// 字段保留读写仅为降级兼容，不再驱动行为。
+///
+/// 展示文案经 `gL10n` 取本地化（docs/20 §5 数据层模式，无 context；未同步时
+/// 回退中文原文，与 arb 模板值逐字一致）。
 library;
+
+import '../l10n/l10n.dart';
 
 /// 连续失败处置策略三档。
 enum FailPolicy {
@@ -53,16 +58,24 @@ String failPolicyToJson(FailPolicy p) => switch (p) {
 
 /// 设置列表展示名。
 String failPolicyLabel(FailPolicy p) => switch (p) {
-  FailPolicy.lock => '锁定',
-  FailPolicy.lockAndDestroy => '锁定并销毁',
-  FailPolicy.delayOnly => '仅延迟累加',
+  FailPolicy.lock => gL10n?.security_fail_policy_lock_label ?? '锁定',
+  FailPolicy.lockAndDestroy =>
+    gL10n?.security_fail_policy_lock_destroy_label ?? '锁定并销毁',
+  FailPolicy.delayOnly =>
+    gL10n?.security_fail_policy_delay_label ?? '仅延迟累加',
 };
 
 /// 设置列表副文案（当前档差异 + 推荐理由）。
 String failPolicySummary(FailPolicy p) => switch (p) {
-  FailPolicy.lock => '推荐 · 达到阈值后锁定账户、数据不销毁；恢复密钥可立即重置解锁',
-  FailPolicy.lockAndDestroy => '达到阈值后锁定并 crypto-shred 整库（不可恢复）· 旧版“连续失败自毁”行为',
-  FailPolicy.delayOnly => '不锁不毁，仅按失败次数累加解锁延迟，纯减慢猜解',
+  FailPolicy.lock =>
+    gL10n?.security_fail_policy_lock_summary ??
+    '推荐 · 达到阈值后锁定账户、数据不销毁；恢复密钥可立即重置解锁',
+  FailPolicy.lockAndDestroy =>
+    gL10n?.security_fail_policy_lock_destroy_summary ??
+    '达到阈值后锁定并 crypto-shred 整库（不可恢复）· 旧版“连续失败自毁”行为',
+  FailPolicy.delayOnly =>
+    gL10n?.security_fail_policy_delay_summary ??
+    '不锁不毁，仅按失败次数累加解锁延迟，纯减慢猜解',
 };
 
 /// 处置阈值合法范围（失败次数）；0 保留“关闭处置”语义（不触发锁定/销毁）。

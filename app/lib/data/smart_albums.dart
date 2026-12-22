@@ -1,3 +1,4 @@
+import '../l10n/l10n.dart';
 import 'models.dart';
 
 /// 智能相簿（C8）：虚似相簿，按文件名/路径启发式即时筛选；不进索引、不可管理。
@@ -9,11 +10,20 @@ class SmartAlbum {
   final String label;
 }
 
-const List<SmartAlbum> kSmartAlbums = <SmartAlbum>[
-  SmartAlbum(SmartAlbumKind.recent30, '最近30天'),
-  SmartAlbum(SmartAlbumKind.screenshots, '截图'),
-  SmartAlbum(SmartAlbumKind.camera, '相机'),
-  SmartAlbum(SmartAlbumKind.downloads, '下载'),
+List<SmartAlbum> get kSmartAlbums => <SmartAlbum>[
+  SmartAlbum(
+    SmartAlbumKind.recent30,
+    gL10n?.data_smart_album_recent30 ?? '最近30天',
+  ),
+  SmartAlbum(
+    SmartAlbumKind.screenshots,
+    gL10n?.data_smart_album_screenshots ?? '截图',
+  ),
+  SmartAlbum(SmartAlbumKind.camera, gL10n?.data_smart_album_camera ?? '相机'),
+  SmartAlbum(
+    SmartAlbumKind.downloads,
+    gL10n?.data_smart_album_downloads ?? '下载',
+  ),
 ];
 
 bool matchesSmartAlbum(Entry e, SmartAlbumKind kind, {int? nowMs}) {

@@ -14,6 +14,7 @@ import '../../data/vault_controller.dart';
 import '../../security/app_lock.dart';
 import '../../security/ime_guard.dart';
 import '../../security/secure_erase.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_button.dart';
 import '../theme/ds_tokens.dart';
 import '../widgets/secret_field.dart';
@@ -52,7 +53,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       await _backupDir!.create(recursive: true);
       await _refreshList();
     } catch (e) {
-      if (mounted) setState(() => _status = '初始化失败：$e');
+      if (mounted) setState(() => _status = l10n(context).backup_init_failed(e));
     }
   }
 
@@ -85,7 +86,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
   }
 
   String _lastBackupLabel(int ms) {
-    if (ms <= 0) return '尚未备份';
+    if (ms <= 0) return l10n(context).backup_last_none;
     final DateTime t = DateTime.fromMillisecondsSinceEpoch(ms);
     String two(int v) => v.toString().padLeft(2, '0');
     return '${t.year}-${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
@@ -100,7 +101,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     if (pw == null || pw.isEmpty) return;
     setState(() {
       _busy = true;
-      _status = '正在生成解绑备份…';
+      _status = l10n(context).backup_status_creating;
     });
     try {
       await AppLockGuard.protectAsync(() async {
@@ -119,8 +120,11 @@ class _BackupPageState extends ConsumerState<BackupPage> {
             if (!mounted) return;
             final double p = total <= 0 ? 0 : done / total;
             setState(
-              () => _status =
-                  '正在备份 ${(p * 100).toStringAsFixed(0)}%（${_fmt(done)} / ${_fmt(total)}）',
+              () => _status = l10n(context).backup_status_backup_progress(
+                _fmt(done),
+                (p * 100).toStringAsFixed(0),
+                _fmt(total),
+              ),
             );
           },
         );
@@ -130,27 +134,29 @@ class _BackupPageState extends ConsumerState<BackupPage> {
         await _refreshList();
         if (!mounted) return;
         setState(
-          () => _status =
-              '备份完成：${sum.fileCount} 个文件，${_fmt(sum.dataBytes)} → ${_fmt(sum.backupBytes)}；'
-              '备份仍在应用内部存储，请导出到系统文件夹/云盘保存',
+          () => _status = l10n(context).backup_status_backup_done(
+            _fmt(sum.backupBytes),
+            _fmt(sum.dataBytes),
+            sum.fileCount,
+          ),
         );
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              '整库备份完成：${out.path}\n'
-              '备份保存在应用内部存储，系统「清除应用数据」或卸载会一并删除，'
-              '请导出到系统文件夹/云盘保存。',
+              l10n(context).backup_snack_created(out.path),
             ),
             duration: const Duration(seconds: 8),
             action: SnackBarAction(
-              label: '导出',
+              label: l10n(context).backup_action_export,
               onPressed: () => _exportBackup(out),
             ),
           ),
         );
       });
     } catch (e) {
-      if (mounted) setState(() => _status = '备份失败：$e');
+      if (mounted) {
+        setState(() => _status = l10n(context).backup_status_failed(e));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -169,23 +175,20 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     final bool? sure = await showDialog<bool>(
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
-        title: const Text('从备份恢复整库？'),
+        title: Text(l10n(context).backup_restore_title),
         content: Text(
-          '将用备份 ${file.path.split(Platform.pathSeparator).last} 替换当前整个保险箱，'
-          '当前会话会立即锁定。\n\n恢复后请用「备份创建时」的主密码 / 恢复密钥 / 胁迫密码解锁。\n'
-          '备份仅由主密码保护（不含硬件绑定）：换机、卸载重装、清除应用数据后，'
-          '用备份创建时的主密码即可直接恢复；恢复成功首次解锁会自动重建本机硬件绑定。'
-          '⚠ 备份可被离线爆破主密码，请妥善保管备份文件与主密码。\n'
-          '此操作会覆盖当前所有数据，无法撤销。',
+          l10n(context).backup_restore_content(
+            file.path.split(Platform.pathSeparator).last,
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(l10n(context).common_cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('确认恢复'),
+            child: Text(l10n(context).backup_restore_confirm),
           ),
         ],
       ),
@@ -195,7 +198,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     if (vault == null) return;
     setState(() {
       _busy = true;
-      _status = '正在校验并恢复…';
+      _status = l10n(context).backup_status_restoring;
     });
     try {
       await AppLockGuard.protectAsync(() async {
@@ -207,8 +210,11 @@ class _BackupPageState extends ConsumerState<BackupPage> {
             if (!mounted) return;
             final double p = total <= 0 ? 0 : done / total;
             setState(
-              () => _status =
-                  '正在恢复 ${(p * 100).toStringAsFixed(0)}%（${_fmt(done)} / ${_fmt(total)}）',
+              () => _status = l10n(context).backup_status_restore_progress(
+                _fmt(done),
+                (p * 100).toStringAsFixed(0),
+                _fmt(total),
+              ),
             );
           },
         );
@@ -222,14 +228,18 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       if (!mounted) return;
       Navigator.of(context).popUntil((Route<dynamic> r) => r.isFirst);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('恢复完成，请用备份的主密码解锁；若密码无法解锁，请用恢复密钥重置（本机硬件密钥可能不匹配）'),
+        SnackBar(
+          content: Text(l10n(context).backup_snack_restored),
         ),
       );
     } on BackupTruncatedException {
-      if (mounted) setState(() => _status = '恢复失败：backup truncated（备份不完整）');
+      if (mounted) {
+        setState(() => _status = l10n(context).backup_error_truncated);
+      }
     } catch (e) {
-      if (mounted) setState(() => _status = '恢复失败：$e');
+      if (mounted) {
+        setState(() => _status = l10n(context).backup_status_restore_failed(e));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -254,17 +264,19 @@ class _BackupPageState extends ConsumerState<BackupPage> {
   Future<void> _exportBackup(File file) async {
     if (_busy) return;
     final String name = file.path.split(Platform.pathSeparator).last;
+    // 在第一个 await 之前取文案，避免跨 async gap 使用 BuildContext。
+    final String missingMsg = l10n(context).backup_export_missing(name);
     if (!await file.exists()) {
       if (mounted) {
-        setState(() => _status = '导出失败：备份文件已不存在：$name');
+        setState(() => _status = missingMsg);
       }
-      _snack('导出失败：备份文件已不存在：$name');
+      _snack(missingMsg);
       return;
     }
     if (!mounted) return;
     setState(() {
       _busy = true;
-      _status = '请选择导出保存位置…';
+      _status = l10n(context).backup_status_pick_location;
     });
     try {
       // 注意：自动锁闸门（AppLockGuard）已由 exportBackupFile 内部只包住真正的
@@ -276,26 +288,31 @@ class _BackupPageState extends ConsumerState<BackupPage> {
           if (!mounted) return;
           final double p = total <= 0 ? 0 : done / total;
           setState(
-            () => _status =
-                '正在导出 ${(p * 100).toStringAsFixed(0)}%'
-                '（${_fmt(done)} / ${_fmt(total)}）',
+            () => _status = l10n(context).backup_status_export_progress(
+              _fmt(done),
+              (p * 100).toStringAsFixed(0),
+              _fmt(total),
+            ),
           );
         },
       );
       if (!mounted) return;
       if (result == null) {
-        setState(() => _status = '已取消导出');
+        setState(() => _status = l10n(context).backup_export_cancelled);
         return;
       }
       final String dest = describeBackupExportTarget(result.target);
       setState(
-        () => _status =
-            '导出完成：$dest（${_fmt(result.bytesWritten)}）\n'
-            '导出的副本在系统文件夹/云盘，清除应用数据不会影响它。',
+        () => _status = l10n(context).backup_status_export_done(
+          dest,
+          _fmt(result.bytesWritten),
+        ),
       );
-      _snack('备份已导出到：$dest');
+      _snack(l10n(context).backup_snack_exported(dest));
     } catch (e) {
-      final String msg = e is BackupExportException ? e.message : '导出失败：$e';
+      final String msg = e is BackupExportException
+          ? e.message
+          : l10n(context).data_export_partial_failed(e);
       if (mounted) setState(() => _status = msg);
       _snack(msg);
     } finally {
@@ -311,20 +328,19 @@ class _BackupPageState extends ConsumerState<BackupPage> {
     final bool? sure = await showDialog<bool>(
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
-        title: const Text('删除这份备份？'),
+        title: Text(l10n(context).backup_delete_title),
         content: Text(
-          '$name\n大小：$size\n\n将对该备份做 3 遍覆写（随机→零→随机）后删除，'
-          '降低被恢复工具找回的概率；当前保险箱里的数据不受影响。',
+          l10n(context).backup_delete_content(name, size),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(l10n(context).common_cancel),
           ),
           TextButton(
             style: TextButton.styleFrom(foregroundColor: DsColors.danger),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('删除备份'),
+            child: Text(l10n(context).backup_delete_action),
           ),
         ],
       ),
@@ -335,9 +351,11 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       if (await file.exists()) await SecureErase.eraseFile(file);
       await _refreshList();
       if (!mounted) return;
-      setState(() => _status = '已删除备份：$name');
+      setState(() => _status = l10n(context).backup_status_deleted(name));
     } catch (e) {
-      if (mounted) setState(() => _status = '删除备份失败：$e');
+      if (mounted) {
+        setState(() => _status = l10n(context).backup_status_delete_failed(e));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -349,7 +367,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       settingsProvider.select((s) => s.lastBackupAt),
     );
     return Scaffold(
-      appBar: AppBar(title: const Text('整库备份与恢复')),
+      appBar: AppBar(title: Text(l10n(context).backup_title)),
       body: ListView(
         padding: const EdgeInsets.all(DsSpace.lg),
         children: [
@@ -374,8 +392,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
                 const SizedBox(width: DsSpace.sm),
                 Expanded(
                   child: Text(
-                    '备份保存在应用内部存储，系统「清除应用数据」或卸载会一并删除；'
-                    '请定期导出到系统文件夹/云盘保存。',
+                    l10n(context).backup_clear_data_warning,
                     key: const ValueKey('backup.clearDataWarning.text'),
                     style: TextStyle(
                       fontSize: 12.5,
@@ -389,10 +406,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
           ),
           const SizedBox(height: DsSpace.md),
           Text(
-            'CBBX v1 整库备份：包含 vault.meta、index.enc、全部密文对象与缩略图。'
-            '备份仅由主密码保护（不含硬件绑定）：换机、清除数据或本机硬件密钥失效后，'
-            '主密码可直接恢复；请妥善保管备份文件与主密码。'
-            '⚠ 备份可被离线爆破主密码（仅 Argon2id 口令门槛），请设置强主密码。',
+            l10n(context).backup_format_description,
             style: TextStyle(
               fontSize: 12.5,
               color: DsColors.textSecondary,
@@ -401,8 +415,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
           ),
           const SizedBox(height: DsSpace.xs),
           Text(
-            '恢复到本机后，首次解锁成功会自动重建硬件绑定（新的硬件密钥随机会话密钥）。'
-            '旧版 v1 备份同样仅由主密码保护，可直接恢复；旧版 App 不能解锁新格式备份。',
+            l10n(context).backup_hardware_hint,
             key: const ValueKey('backup.hardwareHint'),
             style: TextStyle(
               fontSize: 12.5,
@@ -412,19 +425,19 @@ class _BackupPageState extends ConsumerState<BackupPage> {
           ),
           const SizedBox(height: DsSpace.xs),
           Text(
-            '上次成功备份：${_lastBackupLabel(lastBackupAt)}',
+            l10n(context).backup_last_backup_at(_lastBackupLabel(lastBackupAt)),
             style: TextStyle(fontSize: 12.5, color: DsColors.textSecondary),
           ),
           const SizedBox(height: DsSpace.lg),
           DsButton(
-            label: '创建整库备份',
+            label: l10n(context).backup_create_button,
             icon: Icons.backup_outlined,
             loading: _busy,
             onPressed: _busy ? null : _createBackup,
           ),
           const SizedBox(height: DsSpace.sm),
           DsButton(
-            label: '导出最新备份到系统文件夹',
+            label: l10n(context).backup_export_latest_button,
             icon: Icons.save_alt_outlined,
             tone: DsButtonTone.tonal,
             loading: _busy,
@@ -446,16 +459,16 @@ class _BackupPageState extends ConsumerState<BackupPage> {
               ),
             ),
           const SizedBox(height: DsSpace.xl),
-          const Text(
-            '可用的备份',
-            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+          Text(
+            l10n(context).backup_list_title,
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
           ),
           const SizedBox(height: DsSpace.sm),
           if (_backups.isEmpty)
             Padding(
               padding: EdgeInsets.all(DsSpace.lg),
               child: Text(
-                '暂无备份',
+                l10n(context).backup_list_empty,
                 style: TextStyle(color: DsColors.textSecondary),
               ),
             )
@@ -476,15 +489,15 @@ class _BackupPageState extends ConsumerState<BackupPage> {
                       TextButton(
                         style: _compactAction,
                         onPressed: _busy ? null : () => _exportBackup(f),
-                        child: const Text('导出'),
+                        child: Text(l10n(context).backup_action_export),
                       ),
                       TextButton(
                         style: _compactAction,
                         onPressed: _busy ? null : () => _restore(f),
-                        child: const Text('恢复'),
+                        child: Text(l10n(context).trash_restore),
                       ),
                       IconButton(
-                        tooltip: '删除备份',
+                        tooltip: l10n(context).backup_delete_action,
                         onPressed: _busy ? null : () => _deleteBackup(f),
                         icon: Icon(
                           Icons.delete_outline_rounded,
@@ -499,7 +512,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
               ),
           const SizedBox(height: DsSpace.lg),
           Text(
-            '提示：恢复前请先保存当前保险箱的备份；恢复操作会替换当前数据。',
+            l10n(context).backup_restore_tip,
             style: TextStyle(fontSize: 12.5, color: DsColors.danger),
           ),
         ],
@@ -542,13 +555,13 @@ class _BackupPasswordDialogState extends State<_BackupPasswordDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('验证主密码'),
+      title: Text(l10n(context).backup_verify_master_title),
       content: ImeGuard(
         child: SecretField(
           key: const ValueKey('backup.masterPassword'),
           controller: _controller,
           focusNode: _focus,
-          hint: '输入主密码，生成仅由主密码保护的备份',
+          hint: l10n(context).backup_verify_master_hint,
           textInputAction: TextInputAction.done,
           onSubmitted: (_) => Navigator.of(context).pop(_controller.text),
         ),
@@ -556,11 +569,13 @@ class _BackupPasswordDialogState extends State<_BackupPasswordDialog> {
       actions: <Widget>[
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(l10n(context).common_cancel),
         ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(_controller.text),
-          child: const Text('确认'),
+          // 原文「确认」：主 arb common_ok 值为「确定」，复用会破坏测试的逐字
+          // 断言；待 lead 裁决（新增 common_confirm 或授权改测试断言）后再迁移。
+          child: Text(l10n(context).common_confirm),
         ),
       ],
     );

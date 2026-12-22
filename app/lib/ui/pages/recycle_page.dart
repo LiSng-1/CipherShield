@@ -5,6 +5,7 @@ import '../../bridge/biometric_bridge.dart';
 import '../../data/library_controller.dart';
 import '../../data/models.dart';
 import '../../data/settings_provider.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_card.dart';
 import '../ds/ds_misc.dart';
 import '../theme/ds_tokens.dart';
@@ -29,8 +30,8 @@ class RecyclePage extends ConsumerWidget {
         appBar: AppBar(
           backgroundColor: DsColors.bg,
           surfaceTintColor: Colors.transparent,
-          title: const Text(
-            '回收站',
+          title: Text(
+            l10n(context).trash_title,
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
           ),
         ),
@@ -39,10 +40,10 @@ class RecyclePage extends ConsumerWidget {
           children: <Widget>[
             DsEmptyState(
               icon: Icons.error_outline_rounded,
-              title: '索引读取失败',
+              title: l10n(context).trash_load_failed_title,
               message:
-                  '${lib.error ?? '索引文件无法解密或已损坏。'}\n'
-                  '已保护原始索引不被覆盖，请重新解锁重试或从备份恢复。',
+                  '${lib.error ?? l10n(context).trash_load_failed_fallback}\n'
+                  '${l10n(context).trash_load_failed_hint}',
             ),
           ],
         ),
@@ -62,8 +63,8 @@ class RecyclePage extends ConsumerWidget {
       appBar: AppBar(
         backgroundColor: DsColors.bg,
         surfaceTintColor: Colors.transparent,
-        title: const Text(
-          '回收站',
+        title: Text(
+          l10n(context).trash_title,
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
         ),
         actions: [
@@ -71,7 +72,7 @@ class RecyclePage extends ConsumerWidget {
             TextButton(
               onPressed: () => _confirmPurgeAll(context, ref, items),
               child: Text(
-                '清空',
+                l10n(context).trash_clear,
                 style: TextStyle(
                   color: DsColors.danger,
                   fontWeight: FontWeight.w600,
@@ -83,11 +84,11 @@ class RecyclePage extends ConsumerWidget {
       body: items.isEmpty
           ? ListView(
               padding: const EdgeInsets.all(DsSpace.lg),
-              children: const [
+              children: [
                 DsEmptyState(
                   icon: Icons.delete_outline_rounded,
-                  title: '回收站是空的',
-                  message: '移入回收站的内容会保留一段时间，到期后下次解锁时自动彻底清理；也可以在这里手动恢复或彻底删除。',
+                  title: l10n(context).trash_empty_title,
+                  message: l10n(context).trash_empty_message,
                 ),
               ],
             )
@@ -105,7 +106,11 @@ class RecyclePage extends ConsumerWidget {
                     bottom: DsSpace.sm,
                   ),
                   child: Text(
-                    '${items.length} 项 · ${_fmt(lib.recycledBytes)} · 保留 $days 天 · 覆写删除（3 遍）',
+                    l10n(context).trash_stats_line(
+                      items.length,
+                      days,
+                      _fmt(lib.recycledBytes),
+                    ),
                     style: TextStyle(
                       fontSize: 12.5,
                       color: DsColors.textSecondary,
@@ -141,21 +146,17 @@ class RecyclePage extends ConsumerWidget {
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('彻底删除'),
-        content: Text(
-          '「${e.fileName}」将被永久删除：先从索引移除并落盘，再对密文对象与缩略图做 3 遍覆写'
-          '（随机→零→随机）后删除，无法恢复。\n\n'
-          '说明：Android 闪存磨损均衡下覆写为 best-effort，但普通数据恢复工具无法再取回完整文件。',
-        ),
+        title: Text(l10n(ctx).trash_purge),
+        content: Text(l10n(ctx).trash_purge_message(e.fileName)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(l10n(ctx).common_cancel),
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             child: Text(
-              '永久删除',
+              l10n(ctx).trash_purge_confirm,
               style: TextStyle(
                 color: DsColors.danger,
                 fontWeight: FontWeight.w700,
@@ -165,9 +166,13 @@ class RecyclePage extends ConsumerWidget {
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !context.mounted) return;
     // 生物识别会话内二次确认（D9）：永久删除前验证；取消/失败则不删除。
-    if (!await BiometricBridge.instance.confirmSensitive('确认永久删除该内容？')) return;
+    if (!await BiometricBridge.instance.confirmSensitive(
+      l10n(context).trash_biometric_purge_prompt,
+    )) {
+      return;
+    }
     try {
       final LibraryPurgeResult res = await ref
           .read(libraryProvider.notifier)
@@ -178,8 +183,7 @@ class RecyclePage extends ConsumerWidget {
           ..showSnackBar(
             SnackBar(
               content: Text(
-                '已从索引移除，但安全覆写失败 ${res.failures.length} 项；'
-                '请重试彻底删除。',
+                l10n(context).trash_purge_partial_fail(res.failures.length),
               ),
             ),
           );
@@ -188,7 +192,9 @@ class RecyclePage extends ConsumerWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text('彻底删除失败：$err')));
+          ..showSnackBar(
+            SnackBar(content: Text(l10n(context).trash_purge_failed(err))),
+          );
       }
     }
   }
@@ -201,20 +207,17 @@ class RecyclePage extends ConsumerWidget {
     final bool? ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('清空回收站'),
-        content: Text(
-          '将永久删除 ${items.length} 项内容：先从索引移除并落盘，再对密文对象/缩略图做 3 遍覆写'
-          '（随机→零→随机）后删除，无法恢复。',
-        ),
+        title: Text(l10n(ctx).trash_clear_confirm_title),
+        content: Text(l10n(ctx).trash_clear_confirm_message(items.length)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(l10n(ctx).common_cancel),
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             child: Text(
-              '清空',
+              l10n(ctx).trash_clear,
               style: TextStyle(
                 color: DsColors.danger,
                 fontWeight: FontWeight.w700,
@@ -224,9 +227,13 @@ class RecyclePage extends ConsumerWidget {
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !context.mounted) return;
     // 生物识别会话内二次确认（D9）：清空回收站前验证；取消/失败则不删除。
-    if (!await BiometricBridge.instance.confirmSensitive('确认清空回收站？')) return;
+    if (!await BiometricBridge.instance.confirmSensitive(
+      l10n(context).trash_biometric_clear_prompt,
+    )) {
+      return;
+    }
     try {
       final LibraryPurgeResult res = await ref
           .read(libraryProvider.notifier)
@@ -237,8 +244,10 @@ class RecyclePage extends ConsumerWidget {
           ..showSnackBar(
             SnackBar(
               content: Text(
-                '已从索引移除 ${res.removed} 项，但安全覆写失败 ${res.failures.length} 项；'
-                '请重试彻底删除。',
+                l10n(context).trash_clear_partial_fail(
+                  res.failures.length,
+                  res.removed,
+                ),
               ),
             ),
           );
@@ -247,7 +256,9 @@ class RecyclePage extends ConsumerWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text('清空回收站失败：$err')));
+          ..showSnackBar(
+            SnackBar(content: Text(l10n(context).trash_clear_failed(err))),
+          );
       }
     }
   }
@@ -311,19 +322,22 @@ class _RecycleTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '${fmt(entry.plainSize)} · 剩余 $daysLeft 天',
+                  l10n(context).trash_item_meta(
+                    daysLeft,
+                    fmt(entry.plainSize),
+                  ),
                   style: TextStyle(fontSize: 12, color: DsColors.textSecondary),
                 ),
               ],
             ),
           ),
           IconButton(
-            tooltip: '恢复',
+            tooltip: l10n(context).trash_restore,
             onPressed: onRestore,
             icon: const Icon(Icons.restore_rounded, color: DsColors.primary),
           ),
           IconButton(
-            tooltip: '彻底删除',
+            tooltip: l10n(context).trash_purge,
             onPressed: onPurge,
             icon: Icon(Icons.delete_forever_outlined, color: DsColors.danger),
           ),

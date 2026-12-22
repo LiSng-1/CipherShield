@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/app_settings.dart';
 import '../../data/settings_provider.dart';
 import '../../data/vault_controller.dart';
+import '../../l10n/l10n.dart';
 import '../../security/fail_policy.dart';
 import '../../security/security_log.dart';
 import '../../security/tamper_runtime.dart';
@@ -44,13 +45,15 @@ class SecurityExtraSection extends ConsumerWidget {
       style: TextStyle(fontSize: 13.5, color: DsColors.textSecondary),
     );
 
+    final AppLocalizations loc = l10n(context);
+
     return DsSection(
-      title: '安全（进阶）',
+      title: loc.security_section_title,
       children: [
         DsSwitchTile(
           icon: Icons.lock_clock_outlined,
-          title: '切后台立即锁定',
-          subtitle: '关闭则按自动锁定秒数在后台计时',
+          title: loc.security_instant_lock_title,
+          subtitle: loc.security_instant_lock_subtitle,
           value: st.instantLockOnBackground,
           onChanged: (bool v) =>
               notifier.set((AppSettings s) => s.instantLockOnBackground = v),
@@ -59,9 +62,9 @@ class SecurityExtraSection extends ConsumerWidget {
           DsListTile(
             key: const ValueKey('security.unlockFailDelay'),
             icon: Icons.timer_off_outlined,
-            title: '解锁失败延迟',
-            subtitle: '按连续失败次数累加，封顶 60 秒；可自定义毫秒值',
-            trailing: value(unlockDelayLabel(st.unlockFailDelayMs)),
+            title: loc.security_unlock_delay_title,
+            subtitle: loc.security_unlock_delay_subtitle,
+            trailing: value(unlockDelayLabel(context, st.unlockFailDelayMs)),
             onTap: () => showSettingsBottomSheet<void>(
               context: context,
               builder: (BuildContext _) => const UnlockDelaySheet(),
@@ -71,32 +74,29 @@ class SecurityExtraSection extends ConsumerWidget {
           DsListTile(
             key: const ValueKey('security.failPolicy'),
             icon: Icons.policy_outlined,
-            title: '连续失败处置',
-            subtitle: '三档：锁定（推荐·数据不销毁）/ 锁定并销毁（旧“自毁”·不可恢复）/ 仅延迟累加（不锁不毁）',
+            title: loc.security_fail_policy_title,
+            subtitle: loc.security_fail_policy_options_summary,
             trailing: value(failPolicyLabel(failPolicyFrom(st.failPolicy))),
             onTap: () => showSettingOptionsSheet(
               context: context,
-              title: '连续失败处置',
-              description:
-                  '连续输错达到阈值后的处置方式（三选一）：\n'
-                  '· 锁定（推荐）——锁定账户、数据不销毁；主密码不再接受，'
-                  '用恢复密钥可立即重置解锁。防止他人拿手机故意输错密码销毁你的数据（DoS）。\n'
-                  '· 锁定并销毁——锁定之外同时 crypto-shred 整库（不可恢复）；'
-                  '即旧版“连续失败自毁”行为，仅在“数据绝不能落入他人之手”高于一切时选择。\n'
-                  '· 仅延迟累加——不锁不毁，只按失败次数加大解锁等待，纯减慢猜解。\n'
-                  '推荐「锁定」：防恶意销毁（DoS）优先，防爆破由硬件绑定 + 指数延迟兜底。',
+              title: loc.security_fail_policy_title,
+              description: loc.security_fail_policy_description,
               current: failPolicyToJson(failPolicyFrom(st.failPolicy)),
-              options: const <SettingOption>[
-                SettingOption('lock', '锁定', subtitle: '推荐 · 达到阈值后锁定账户，数据不受损失'),
+              options: <SettingOption>[
+                SettingOption(
+                  'lock',
+                  loc.security_fail_policy_lock_label,
+                  subtitle: loc.security_fail_policy_lock_subtitle,
+                ),
                 SettingOption(
                   'lockAndDestroy',
-                  '锁定并销毁',
-                  subtitle: '旧版“连续失败自毁” · crypto-shred 整库，不可恢复',
+                  loc.security_fail_policy_lock_destroy_label,
+                  subtitle: loc.security_fail_policy_lock_destroy_subtitle,
                 ),
                 SettingOption(
                   'delayOnly',
-                  '仅延迟累加',
-                  subtitle: '不锁不毁 · 只按失败次数加大等待',
+                  loc.security_fail_policy_delay_label,
+                  subtitle: loc.security_fail_policy_delay_subtitle,
                 ),
               ],
               onSelected: (String v) => notifier.set(
@@ -109,23 +109,35 @@ class SecurityExtraSection extends ConsumerWidget {
             DsListTile(
               key: const ValueKey('security.failThreshold'),
               icon: Icons.numbers_rounded,
-              title: '处置阈值',
-              trailing: value('${st.selfDestructThreshold} 次失败'),
+              title: loc.security_fail_threshold_title,
+              trailing: value(
+                loc.security_fail_threshold_count(st.selfDestructThreshold),
+              ),
               onTap: () {
                 final int cur = st.selfDestructThreshold;
                 final List<SettingOption> options = <SettingOption>[
                   if (cur != 5 && cur != 10 && cur != 20)
-                    SettingOption('$cur', '$cur 次失败', subtitle: '旧版设置保留'),
-                  const SettingOption('5', '5 次失败', subtitle: '默认 · 推荐'),
-                  const SettingOption('10', '10 次失败'),
-                  const SettingOption('20', '20 次失败', subtitle: '更宽容'),
+                    SettingOption(
+                      '$cur',
+                      loc.security_fail_threshold_count(cur),
+                      subtitle: loc.security_fail_threshold_legacy_subtitle,
+                    ),
+                  SettingOption(
+                    '5',
+                    loc.security_fail_threshold_count(5),
+                    subtitle: loc.security_fail_threshold_default_subtitle,
+                  ),
+                  SettingOption('10', loc.security_fail_threshold_count(10)),
+                  SettingOption(
+                    '20',
+                    loc.security_fail_threshold_count(20),
+                    subtitle: loc.security_fail_threshold_lenient_subtitle,
+                  ),
                 ];
                 showSettingOptionsSheet(
                   context: context,
-                  title: '处置阈值',
-                  description:
-                      '连续输错达到该次数后执行「连续失败处置」（锁定或锁定并销毁）；'
-                      '阈值越小越安全、误触风险越高，请谨慎设置',
+                  title: loc.security_fail_threshold_title,
+                  description: loc.security_fail_threshold_description,
                   current: '$cur',
                   options: options,
                   onSelected: (String v) => notifier.set(
@@ -137,16 +149,16 @@ class SecurityExtraSection extends ConsumerWidget {
         ],
         DsSwitchTile(
           icon: Icons.sensors_outlined,
-          title: '接近感应防护',
-          subtitle: '贴近/遮挡时遮罩并暂停播放（解锁后生效）',
+          title: loc.security_proximity_title,
+          subtitle: loc.security_proximity_subtitle,
           value: st.proximityGuardEnabled,
           onChanged: (bool v) =>
               notifier.set((AppSettings s) => s.proximityGuardEnabled = v),
         ),
         DsSwitchTile(
           icon: Icons.keyboard_alt_outlined,
-          title: '自动切换系统输入法',
-          subtitle: '密码框聚焦时尝试自动切到系统输入法；部分机型受限，不会阻断输入',
+          title: loc.security_ime_switch_title,
+          subtitle: loc.security_ime_switch_subtitle,
           value: st.imeAutoSwitch,
           onChanged: (bool v) =>
               notifier.set((AppSettings s) => s.imeAutoSwitch = v),
@@ -155,10 +167,10 @@ class SecurityExtraSection extends ConsumerWidget {
           DsListTile(
             key: const ValueKey('security.duress'),
             icon: Icons.theater_comedy_outlined,
-            title: '胁迫密码',
+            title: loc.security_duress_title,
             subtitle: duressEnabled
-                ? '已启用 · 被胁迫时进入独立的诱饵保险箱，真实数据不会解密'
-                : '未启用 · 可设置应急密码，被胁迫时进入独立的诱饵保险箱',
+                ? loc.security_duress_subtitle_enabled
+                : loc.security_duress_subtitle_disabled,
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
@@ -174,7 +186,9 @@ class SecurityExtraSection extends ConsumerWidget {
                     borderRadius: BorderRadius.circular(DsRadius.pill),
                   ),
                   child: Text(
-                    duressEnabled ? '已启用' : '未启用',
+                    duressEnabled
+                        ? loc.security_status_enabled
+                        : loc.security_status_disabled,
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
@@ -200,10 +214,10 @@ class SecurityExtraSection extends ConsumerWidget {
           DsListTile(
             key: const ValueKey('security.deletePassword'),
             icon: Icons.delete_forever_outlined,
-            title: '删除密码',
+            title: loc.security_delete_password_title,
             subtitle: deleteEnabled
-                ? '已启用 · 输入即全量销毁主账号；界面伪装为空壳诱饵，无销毁提示'
-                : '未启用 · 被胁迫时输入即全量销毁真实数据、备份与日志（不可恢复）',
+                ? loc.security_delete_password_subtitle_enabled
+                : loc.security_delete_password_subtitle_disabled,
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
@@ -219,7 +233,9 @@ class SecurityExtraSection extends ConsumerWidget {
                     borderRadius: BorderRadius.circular(DsRadius.pill),
                   ),
                   child: Text(
-                    deleteEnabled ? '已启用' : '未启用',
+                    deleteEnabled
+                        ? loc.security_status_enabled
+                        : loc.security_status_disabled,
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
@@ -244,16 +260,16 @@ class SecurityExtraSection extends ConsumerWidget {
           ),
           DsListTile(
             icon: Icons.history_toggle_off_rounded,
-            title: '入侵与安全记录',
-            subtitle: '查看自毁、环境异常、完整性等本地事件',
+            title: loc.security_intrusion_log_title,
+            subtitle: loc.security_intrusion_log_subtitle,
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const SecurityLogPage()),
             ),
           ),
           DsListTile(
             icon: Icons.radar_outlined,
-            title: '环境检测',
-            subtitle: '手动深度检测 root 工具/管理器/系统属性/主动探测（只读展示）',
+            title: loc.security_env_check_title,
+            subtitle: loc.security_env_check_subtitle,
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const EnvCheckPage()),
             ),
@@ -263,14 +279,14 @@ class SecurityExtraSection extends ConsumerWidget {
           DsListTile(
             key: const ValueKey('security.resetTamperState'),
             icon: Icons.verified_user_outlined,
-            title: '重置防篡改保护状态',
-            subtitle: '校验失败或密钥丢失后重建；清除环境计数与自毁标记，不删除数据',
+            title: loc.security_reset_tamper_title,
+            subtitle: loc.security_reset_tamper_subtitle,
             onTap: () => unawaited(_confirmResetTamperState(context)),
           ),
           DsListTile(
             icon: Icons.masks_outlined,
-            title: '伪装壳',
-            subtitle: '10 套内置图标与名称',
+            title: loc.security_disguise_shell_title,
+            subtitle: loc.security_disguise_shell_subtitle,
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const DisguisePage()),
             ),
@@ -291,20 +307,16 @@ Future<void> _confirmResetTamperState(BuildContext context) async {
   final bool? sure = await showDialog<bool>(
     context: context,
     builder: (BuildContext ctx) => AlertDialog(
-      title: const Text('重置防篡改保护状态？'),
-      content: const Text(
-        '将重新写入一份可信的干净状态：清除环境异常计数与自毁标记。\n\n'
-        '不会删除保险箱数据，也不会修改你的密码。仅在确认当前设备可信、且你了解此前出现过防篡改告警时继续；'
-        '重置后，环境类“连续两次冷启动”计数将从头开始。',
-      ),
+      title: Text(l10n(ctx).security_reset_tamper_dialog_title),
+      content: Text(l10n(ctx).security_reset_tamper_dialog_content),
       actions: <Widget>[
         TextButton(
           onPressed: () => Navigator.of(ctx).pop(false),
-          child: const Text('取消'),
+          child: Text(l10n(ctx).common_cancel),
         ),
         FilledButton(
           onPressed: () => Navigator.of(ctx).pop(true),
-          child: const Text('确认重置'),
+          child: Text(l10n(ctx).security_reset_tamper_confirm),
         ),
       ],
     ),
@@ -319,20 +331,31 @@ Future<void> _confirmResetTamperState(BuildContext context) async {
     await SecurityLog.append('tamper_state_reset');
     if (!context.mounted) return;
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('已重置防篡改保护状态')));
+        .showSnackBar(
+          SnackBar(
+            content: Text(l10n(context).security_reset_tamper_success),
+          ),
+        );
   } else {
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(const SnackBar(content: Text('重置失败：系统密钥服务或存储暂不可用，请稍后重试')));
+    ).showSnackBar(
+      SnackBar(
+        content: Text(l10n(context).security_reset_tamper_failed),
+      ),
+    );
   }
 }
 
 /// 解锁失败基础延迟的展示文案（设置列表与弹层共用）。
-String unlockDelayLabel(int ms) {
-  if (ms <= 0) return '关闭';
-  if (ms < 1000) return '$ms ms';
-  if (ms % 1000 == 0) return '${ms ~/ 1000} 秒';
-  return '${(ms / 1000).toStringAsFixed(ms % 100 == 0 ? 1 : 2)} 秒';
+String unlockDelayLabel(BuildContext context, int ms) {
+  final AppLocalizations loc = l10n(context);
+  if (ms <= 0) return loc.security_unlock_delay_off;
+  if (ms < 1000) return loc.security_unlock_delay_ms(ms);
+  if (ms % 1000 == 0) return loc.security_unlock_delay_seconds(ms ~/ 1000);
+  return loc.security_unlock_delay_seconds(
+    (ms / 1000).toStringAsFixed(ms % 100 == 0 ? 1 : 2),
+  );
 }
 
 /// 解锁失败延迟自定义弹层：常用预设可一键选择；也支持输入 0–60000 的任意整数毫秒。
@@ -345,15 +368,6 @@ class UnlockDelaySheet extends ConsumerStatefulWidget {
 }
 
 class _UnlockDelaySheetState extends ConsumerState<UnlockDelaySheet> {
-  static const List<SettingOption> _presets = <SettingOption>[
-    SettingOption('0', '关闭', subtitle: '不额外等待（Argon2id 计算仍需要时间）'),
-    SettingOption('250', '250 ms'),
-    SettingOption('500', '500 ms'),
-    SettingOption('1000', '1 秒'),
-    SettingOption('2000', '2 秒'),
-    SettingOption('5000', '5 秒'),
-  ];
-
   late final TextEditingController _ctrl;
   String? _error;
 
@@ -381,7 +395,12 @@ class _UnlockDelaySheetState extends ConsumerState<UnlockDelaySheet> {
   void _saveCustom() {
     final int? parsed = parseCustomUnlockFailDelayMs(_ctrl.text);
     if (parsed == null) {
-      setState(() => _error = '请输入 0–$kMaxUnlockFailDelayMs 的整数（毫秒）');
+      setState(
+        () =>
+            _error = l10n(
+              context,
+            ).security_custom_delay_error(kMaxUnlockFailDelayMs),
+      );
       return;
     }
     setState(() => _error = null);
@@ -391,6 +410,19 @@ class _UnlockDelaySheetState extends ConsumerState<UnlockDelaySheet> {
   @override
   Widget build(BuildContext context) {
     final AppSettings st = ref.watch(settingsProvider);
+    final AppLocalizations loc = l10n(context);
+    final List<SettingOption> presets = <SettingOption>[
+      SettingOption(
+        '0',
+        loc.security_unlock_delay_off,
+        subtitle: loc.security_unlock_delay_preset_off_subtitle,
+      ),
+      SettingOption('250', loc.security_unlock_delay_ms('250')),
+      SettingOption('500', loc.security_unlock_delay_ms('500')),
+      SettingOption('1000', loc.security_unlock_delay_seconds('1')),
+      SettingOption('2000', loc.security_unlock_delay_seconds('2')),
+      SettingOption('5000', loc.security_unlock_delay_seconds('5')),
+    ];
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SingleChildScrollView(
@@ -399,17 +431,15 @@ class _UnlockDelaySheetState extends ConsumerState<UnlockDelaySheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            const SettingSheetHeader(
-              title: '解锁失败延迟',
-              description:
-                  '每次密码错误后的等待时间 = 基础延迟 × 连续失败次数，最高 60 秒。'
-                  '这是体验层限速，真正的离线猜解成本由 Argon2id 提供。',
+            SettingSheetHeader(
+              title: loc.security_unlock_delay_title,
+              description: loc.security_unlock_delay_sheet_description,
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: DsSpace.md),
               child: Column(
                 children: <Widget>[
-                  for (final SettingOption option in _presets)
+                  for (final SettingOption option in presets)
                     SettingOptionTile(
                       label: option.label,
                       subtitle: option.subtitle,
@@ -430,13 +460,16 @@ class _UnlockDelaySheetState extends ConsumerState<UnlockDelaySheet> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   const Divider(height: DsSpace.xl),
-                  const Text(
-                    '自定义基础延迟（毫秒）',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                  Text(
+                    loc.security_custom_delay_title,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   const SizedBox(height: DsSpace.xs),
                   Text(
-                    '输入 0–$kMaxUnlockFailDelayMs 的整数；0 表示关闭。',
+                    loc.security_custom_delay_hint(kMaxUnlockFailDelayMs),
                     style: TextStyle(
                       fontSize: 12.5,
                       color: DsColors.textSecondary,
@@ -454,7 +487,7 @@ class _UnlockDelaySheetState extends ConsumerState<UnlockDelaySheet> {
                     },
                     onSubmitted: (_) => _saveCustom(),
                     decoration: InputDecoration(
-                      hintText: '例如 750',
+                      hintText: loc.security_custom_delay_hint_example,
                       suffixText: 'ms',
                       errorText: _error,
                       counterText: '',
@@ -465,7 +498,7 @@ class _UnlockDelaySheetState extends ConsumerState<UnlockDelaySheet> {
                   const SizedBox(height: DsSpace.sm),
                   DsButton(
                     key: const ValueKey('setting.unlockDelay.save'),
-                    label: '保存自定义延迟',
+                    label: loc.security_custom_delay_save,
                     icon: Icons.check_rounded,
                     onPressed: _saveCustom,
                   ),

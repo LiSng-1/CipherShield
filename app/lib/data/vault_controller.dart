@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../bridge/cbx_core.dart';
 import '../bridge/security_bridge.dart';
+import '../l10n/l10n.dart';
 import '../security/account_deletion.dart';
 import '../security/fail_policy.dart';
 import '../security/hardware_key_store.dart';
@@ -135,14 +136,19 @@ class VaultState {
 
 /// KDF 档位（对应 SetupPage 选择项与方案 §2.5）。
 enum KdfTier {
-  standard(256 * 1024, 4, 2, '标准档'),
-  low(32 * 1024, 3, 1, '低配档');
+  standard(256 * 1024, 4, 2),
+  low(32 * 1024, 3, 1);
 
-  const KdfTier(this.mKib, this.t, this.p, this.label);
+  const KdfTier(this.mKib, this.t, this.p);
   final int mKib;
   final int t;
   final int p;
-  final String label;
+
+  /// 档位显示名：数据层 gL10n 模式（未同步回退中文原文）。
+  String get label => switch (this) {
+    KdfTier.standard => gL10n?.data_kdf_tier_standard ?? '标准档',
+    KdfTier.low => gL10n?.data_kdf_tier_low ?? '低配档',
+  };
 }
 
 /// 桌面测试用的保险箱根目录覆盖（测试隔离钩子）。
@@ -173,19 +179,57 @@ class VaultController extends Notifier<VaultState> {
   String? _integrityMetaCache;
   VaultMetaIntegrity? _integrityCache;
 
-  // ---- 失败/提示文案（§7.11；测试直接引用这些常量） ----
-  static const String kErrBadPassword = '密码错误';
-  static const String kErrLocked = '尝试次数过多，账户已锁定，请用恢复密钥重置。数据未被删除。';
-  static const String kErrMeta = '保险箱元数据异常或版本不受支持，请用恢复密钥恢复。';
-  static const String kErrHardwareMissing =
-      '本机硬件密钥不存在或已失效，无法用主密码解锁。请用恢复密钥重置主密码并重新绑定本机（数据不会丢失）。';
-  static const String kErrHardwareInvalid =
-      '本机硬件密钥与保险箱不匹配，无法用主密码解锁。请用恢复密钥重置主密码并重新绑定本机。';
-  static const String kErrHardwareUnavailable =
-      '本机硬件密钥服务暂时不可用，请稍后重试；若持续失败，请用恢复密钥重置主密码。';
-  static const String kErrCreateHardware =
-      '无法创建本机硬件密钥（Keystore 不可用），未创建保险箱；请重启设备后重试。';
-  static const String kErrRecoveryOnlyHint = '当前可先用恢复密钥进入并导出数据。';
+  // ---- 失败/提示文案（§7.11；测试直接引用这些访问器） ----
+  // 数据层无 context：gL10n 未同步（测试宿主/首帧前）回退中文原文（§5）。
+  static String get kErrBadPassword =>
+      gL10n?.data_err_bad_password ?? '密码错误';
+
+  static String get kErrLocked =>
+      gL10n?.data_err_fail_locked ??
+      '尝试次数过多，账户已锁定，请用恢复密钥重置。数据未被删除。';
+
+  static String get kErrMeta =>
+      gL10n?.data_err_meta ??
+      '保险箱元数据异常或版本不受支持，请用恢复密钥恢复。';
+
+  static String get kErrHardwareMissing =>
+      gL10n?.data_err_hardware_missing ??
+      '本机硬件密钥不存在或已失效，无法用主密码解锁。'
+          '请用恢复密钥重置主密码并重新绑定本机（数据不会丢失）。';
+
+  /// 恢复流程整体文案（基础文案 + 恢复提示；§4.2 禁止运行时拼接）。
+  static String get kErrHardwareMissingRecovery =>
+      gL10n?.data_err_hardware_missing_recovery ??
+      '本机硬件密钥不存在或已失效，无法用主密码解锁。'
+          '请用恢复密钥重置主密码并重新绑定本机（数据不会丢失）。'
+          '当前可先用恢复密钥进入并导出数据。';
+
+  static String get kErrHardwareInvalid =>
+      gL10n?.data_err_hardware_invalid ??
+      '本机硬件密钥与保险箱不匹配，无法用主密码解锁。'
+          '请用恢复密钥重置主密码并重新绑定本机。';
+
+  static String get kErrHardwareInvalidRecovery =>
+      gL10n?.data_err_hardware_invalid_recovery ??
+      '本机硬件密钥与保险箱不匹配，无法用主密码解锁。'
+          '请用恢复密钥重置主密码并重新绑定本机。'
+          '当前可先用恢复密钥进入并导出数据。';
+
+  static String get kErrHardwareUnavailable =>
+      gL10n?.data_err_hardware_unavailable ??
+      '本机硬件密钥服务暂时不可用，请稍后重试；'
+          '若持续失败，请用恢复密钥重置主密码。';
+
+  static String get kErrHardwareUnavailableRecovery =>
+      gL10n?.data_err_hardware_unavailable_recovery ??
+      '本机硬件密钥服务暂时不可用，请稍后重试；'
+          '若持续失败，请用恢复密钥重置主密码。'
+          '当前可先用恢复密钥进入并导出数据。';
+
+  static String get kErrCreateHardware =>
+      gL10n?.data_err_create_hardware ??
+      '无法创建本机硬件密钥（Keystore 不可用），未创建保险箱；'
+          '请重启设备后重试。';
 
   @override
   VaultState build() {
@@ -288,14 +332,24 @@ class VaultController extends Notifier<VaultState> {
     if (kind == HardwareKeyErrorKind.invalidArgument) {
       return (kind: VaultFailureKind.meta, message: kErrMeta);
     }
-    final String base = switch (kind) {
-      HardwareKeyErrorKind.missing => kErrHardwareMissing,
-      HardwareKeyErrorKind.invalid => kErrHardwareInvalid,
-      _ => kErrHardwareUnavailable,
+    // 恢复流程用「基础文案 + 恢复提示」的整体 key（§4.2 禁止运行时拼接）。
+    final (String base, String withHint) = switch (kind) {
+      HardwareKeyErrorKind.missing => (
+        kErrHardwareMissing,
+        kErrHardwareMissingRecovery,
+      ),
+      HardwareKeyErrorKind.invalid => (
+        kErrHardwareInvalid,
+        kErrHardwareInvalidRecovery,
+      ),
+      _ => (
+        kErrHardwareUnavailable,
+        kErrHardwareUnavailableRecovery,
+      ),
     };
     return (
       kind: VaultFailureKind.hardware,
-      message: recovery ? '$base$kErrRecoveryOnlyHint' : base,
+      message: recovery ? withHint : base,
     );
   }
 
@@ -406,7 +460,8 @@ class VaultController extends Notifier<VaultState> {
   void _flagIntegrityMismatch() {
     if (_integrityAlerted) return;
     _integrityAlerted = true;
-    startupTamperWarning.value = '保险箱元数据完整性校验异常：文件可能被修改，已记录安全日志';
+    startupTamperWarning.value = gL10n?.data_integrity_warning ??
+        '保险箱元数据完整性校验异常：文件可能被修改，已记录安全日志';
     unawaited(SecurityLog.append('meta_integrity_mismatch'));
   }
 
@@ -831,7 +886,8 @@ class VaultController extends Notifier<VaultState> {
       if (state.lastError == null || state.lastError!.isEmpty) {
         state = state.copyWith(
           busy: false,
-          lastError: '创建保险箱失败，未写入任何数据；请重试。',
+          lastError: gL10n?.data_create_vault_failed ??
+            '创建保险箱失败，未写入任何数据；请重试。',
           lastFailure: VaultFailureKind.other,
         );
       } else if (state.busy) {
@@ -1077,7 +1133,11 @@ class VaultController extends Notifier<VaultState> {
         return false;
       } on CbxException catch (e) {
         // 结构/降级/会话异常：不计数、不写盘。
-        _setUnlockFailure(VaultFailureKind.meta, '解锁失败（${e.code}），请用恢复密钥恢复。');
+        _setUnlockFailure(
+          VaultFailureKind.meta,
+          gL10n?.data_unlock_failed_code(e.code) ??
+              '解锁失败（${e.code}），请用恢复密钥恢复。',
+        );
         return false;
       }
     } finally {
@@ -1286,11 +1346,13 @@ class VaultController extends Notifier<VaultState> {
     final String? meta = state.metaJson;
     final int? h = state.handle;
     if (meta == null || h == null || state.phase != VaultPhase.unlocked) {
-      state = state.copyWith(lastError: '仅解锁状态可设置胁迫密码');
+      state = state.copyWith(lastError: gL10n?.data_duress_not_unlocked ??
+            '仅解锁状态可设置胁迫密码');
       return false;
     }
     if (password.runes.length < kMinDuressPasswordLength) {
-      state = state.copyWith(lastError: '胁迫密码至少 $kMinDuressPasswordLength 位');
+      state = state.copyWith(lastError: gL10n?.data_duress_min_length(kMinDuressPasswordLength) ??
+            '胁迫密码至少 $kMinDuressPasswordLength 位');
       return false;
     }
     state = state.copyWith(
@@ -1350,7 +1412,8 @@ class VaultController extends Notifier<VaultState> {
       state = state.copyWith(busy: false, metaJson: sealed);
       return true;
     } on CbxPolicyViolation {
-      state = state.copyWith(busy: false, lastError: '胁迫密码不能与主密码或删除密码相同');
+      state = state.copyWith(busy: false, lastError: gL10n?.data_duress_conflict ??
+            '胁迫密码不能与主密码或删除密码相同');
       return false;
     } on CbxHardwareRequired {
       state = state.copyWith(
@@ -1369,12 +1432,13 @@ class VaultController extends Notifier<VaultState> {
     } on CbxException catch (e) {
       state = state.copyWith(
         busy: false,
-        lastError: '设置失败（${e.code}）',
+        lastError: gL10n?.data_set_failed_code(e.code) ??
+            '设置失败（${e.code}）',
         lastFailure: VaultFailureKind.meta,
       );
       return false;
     } catch (_) {
-      state = state.copyWith(busy: false, lastError: '设置失败');
+      state = state.copyWith(busy: false, lastError: gL10n?.data_set_failed ?? '设置失败');
       return false;
     } finally {
       if (hSecret != null) hSecret.fillRange(0, hSecret.length, 0);
@@ -1387,11 +1451,13 @@ class VaultController extends Notifier<VaultState> {
     final String? meta = state.metaJson;
     final int? h = state.handle;
     if (meta == null || h == null || state.phase != VaultPhase.unlocked) {
-      state = state.copyWith(lastError: '仅解锁状态可设置删除密码');
+      state = state.copyWith(lastError: gL10n?.data_delete_not_unlocked ??
+            '仅解锁状态可设置删除密码');
       return false;
     }
     if (password.runes.length < kMinDuressPasswordLength) {
-      state = state.copyWith(lastError: '删除密码至少 $kMinDuressPasswordLength 位');
+      state = state.copyWith(lastError: gL10n?.data_delete_min_length(kMinDuressPasswordLength) ??
+            '删除密码至少 $kMinDuressPasswordLength 位');
       return false;
     }
     state = state.copyWith(
@@ -1443,7 +1509,8 @@ class VaultController extends Notifier<VaultState> {
       state = state.copyWith(busy: false, metaJson: sealed);
       return true;
     } on CbxPolicyViolation {
-      state = state.copyWith(busy: false, lastError: '删除密码不能与主密码或胁迫密码相同');
+      state = state.copyWith(busy: false, lastError: gL10n?.data_delete_conflict ??
+            '删除密码不能与主密码或胁迫密码相同');
       return false;
     } on CbxHardwareRequired {
       state = state.copyWith(
@@ -1462,12 +1529,13 @@ class VaultController extends Notifier<VaultState> {
     } on CbxException catch (e) {
       state = state.copyWith(
         busy: false,
-        lastError: '设置失败（${e.code}）',
+        lastError: gL10n?.data_set_failed_code(e.code) ??
+            '设置失败（${e.code}）',
         lastFailure: VaultFailureKind.meta,
       );
       return false;
     } catch (_) {
-      state = state.copyWith(busy: false, lastError: '设置失败');
+      state = state.copyWith(busy: false, lastError: gL10n?.data_set_failed ?? '设置失败');
       return false;
     } finally {
       if (hSecret != null) hSecret.fillRange(0, hSecret.length, 0);
@@ -1479,7 +1547,8 @@ class VaultController extends Notifier<VaultState> {
     final String? meta = state.metaJson;
     final int? h = state.handle;
     if (meta == null || h == null || state.phase != VaultPhase.unlocked) {
-      state = state.copyWith(lastError: '仅解锁状态可清除删除密码');
+      state = state.copyWith(lastError: gL10n?.data_delete_clear_not_unlocked ??
+            '仅解锁状态可清除删除密码');
       return false;
     }
     state = state.copyWith(
@@ -1493,10 +1562,11 @@ class VaultController extends Notifier<VaultState> {
       state = state.copyWith(busy: false, metaJson: sealed);
       return true;
     } on CbxException catch (e) {
-      state = state.copyWith(busy: false, lastError: '关闭失败（${e.code}）');
+      state = state.copyWith(busy: false, lastError: gL10n?.data_close_failed_code(e.code) ??
+            '关闭失败（${e.code}）');
       return false;
     } catch (_) {
-      state = state.copyWith(busy: false, lastError: '关闭失败');
+      state = state.copyWith(busy: false, lastError: gL10n?.data_close_failed ?? '关闭失败');
       return false;
     }
   }
@@ -1506,7 +1576,8 @@ class VaultController extends Notifier<VaultState> {
     final String? meta = state.metaJson;
     final int? h = state.handle;
     if (meta == null || h == null || state.phase != VaultPhase.unlocked) {
-      state = state.copyWith(lastError: '仅解锁状态可清除胁迫密码');
+      state = state.copyWith(lastError: gL10n?.data_duress_clear_not_unlocked ??
+            '仅解锁状态可清除胁迫密码');
       return false;
     }
     state = state.copyWith(
@@ -1521,10 +1592,11 @@ class VaultController extends Notifier<VaultState> {
       state = state.copyWith(busy: false, metaJson: sealed);
       return true;
     } on CbxException catch (e) {
-      state = state.copyWith(busy: false, lastError: '关闭失败（${e.code}）');
+      state = state.copyWith(busy: false, lastError: gL10n?.data_close_failed_code(e.code) ??
+            '关闭失败（${e.code}）');
       return false;
     } catch (_) {
-      state = state.copyWith(busy: false, lastError: '关闭失败');
+      state = state.copyWith(busy: false, lastError: gL10n?.data_close_failed ?? '关闭失败');
       return false;
     }
   }
@@ -1575,7 +1647,10 @@ class VaultController extends Notifier<VaultState> {
     } on CbxException catch (e) {
       state = state.copyWith(
         busy: false,
-        lastError: e is CbxBadPassword ? '恢复密钥无效' : '恢复失败（${e.code}）',
+        lastError: e is CbxBadPassword
+            ? (gL10n?.data_recovery_key_invalid ?? '恢复密钥无效')
+            : (gL10n?.data_recovery_failed_code(e.code) ??
+                '恢复失败（${e.code}）'),
         lastFailure: e is CbxBadPassword
             ? VaultFailureKind.badPassword
             : VaultFailureKind.meta,
@@ -1617,7 +1692,8 @@ class VaultController extends Notifier<VaultState> {
     } on CbxBadPassword {
       state = state.copyWith(
         busy: false,
-        lastError: '恢复密钥无效',
+        lastError: gL10n?.data_recovery_key_invalid ??
+            '恢复密钥无效',
         lastFailure: VaultFailureKind.badPassword,
       );
       return RecoveryResetOutcome.invalidRecoveryKey;
@@ -1631,14 +1707,16 @@ class VaultController extends Notifier<VaultState> {
     } on CbxException catch (e) {
       state = state.copyWith(
         busy: false,
-        lastError: '恢复失败（${e.code}），请确认备份/元数据未损坏。',
+        lastError: gL10n?.data_recovery_failed_meta(e.code) ??
+            '恢复失败（${e.code}），请确认备份/元数据未损坏。',
         lastFailure: VaultFailureKind.meta,
       );
       return RecoveryResetOutcome.failed;
     } catch (_) {
       state = state.copyWith(
         busy: false,
-        lastError: '恢复失败，请重试。',
+        lastError: gL10n?.data_recovery_failed_retry ??
+            '恢复失败，请重试。',
         lastFailure: VaultFailureKind.other,
       );
       return RecoveryResetOutcome.failed;
@@ -1712,7 +1790,8 @@ class VaultController extends Notifier<VaultState> {
         handle = null;
         state = state.copyWith(
           busy: false,
-          lastError: '新主密码不能与胁迫密码或删除密码相同',
+          lastError: gL10n?.data_reset_password_conflict ??
+            '新主密码不能与胁迫密码或删除密码相同',
           lastFailure: VaultFailureKind.none,
         );
         return RecoveryResetOutcome.policyRejected;
@@ -1739,7 +1818,8 @@ class VaultController extends Notifier<VaultState> {
         handle = null;
         state = state.copyWith(
           busy: false,
-          lastError: '重置失败（${e.code}），原数据未变，请重试。',
+          lastError: gL10n?.data_reset_failed_code(e.code) ??
+            '重置失败（${e.code}），原数据未变，请重试。',
           lastFailure: VaultFailureKind.meta,
         );
         return RecoveryResetOutcome.failed;
@@ -1755,7 +1835,8 @@ class VaultController extends Notifier<VaultState> {
         handle = null;
         state = state.copyWith(
           busy: false,
-          lastError: '重置失败：无法写入保险箱元数据，原数据未变，请重试。',
+          lastError: gL10n?.data_reset_failed_write_meta ??
+            '重置失败：无法写入保险箱元数据，原数据未变，请重试。',
           lastFailure: VaultFailureKind.other,
         );
         return RecoveryResetOutcome.failed;
@@ -1800,7 +1881,8 @@ class VaultController extends Notifier<VaultState> {
     final String? meta = state.metaJson;
     final int? h = state.handle;
     if (meta == null || h == null || state.phase != VaultPhase.unlocked) {
-      state = state.copyWith(lastError: '仅解锁状态可修改主密码');
+      state = state.copyWith(lastError: gL10n?.data_change_password_not_unlocked ??
+            '仅解锁状态可修改主密码');
       return false;
     }
     // 控制器兜底：绕过 UI 直接调用也必须经过完整新密码策略 + 新旧不同拒绝；
@@ -1814,7 +1896,8 @@ class VaultController extends Notifier<VaultState> {
       return false;
     }
     if (newPassword == oldPassword) {
-      state = state.copyWith(lastError: '新密码与原密码相同（拒绝，换一个新密码）');
+      state = state.copyWith(lastError: gL10n?.data_new_password_same_as_old ??
+            '新密码与原密码相同（拒绝，换一个新密码）');
       return false;
     }
     state = state.copyWith(
@@ -1875,28 +1958,29 @@ class VaultController extends Notifier<VaultState> {
       );
       return true;
     } on CbxPolicyViolation {
-      state = state.copyWith(busy: false, lastError: '新主密码不能与胁迫密码或删除密码相同');
+      state = state.copyWith(busy: false, lastError: gL10n?.data_reset_password_conflict ??
+            '新主密码不能与胁迫密码或删除密码相同');
       return false;
     } on CbxBadPassword catch (_) {
       // v2 下 old 命中 duress/delete 也走这里（CbxDuress/CbxDelete 同属 CbxException）；
       // 改密对话框里输入这些密码只报“原密码错误”，不销毁、不进诱饵。
       state = state.copyWith(
         busy: false,
-        lastError: '原密码错误',
+        lastError: gL10n?.data_old_password_wrong ?? '原密码错误',
         lastFailure: VaultFailureKind.badPassword,
       );
       return false;
     } on CbxDuress {
       state = state.copyWith(
         busy: false,
-        lastError: '原密码错误',
+        lastError: gL10n?.data_old_password_wrong ?? '原密码错误',
         lastFailure: VaultFailureKind.badPassword,
       );
       return false;
     } on CbxDelete {
       state = state.copyWith(
         busy: false,
-        lastError: '原密码错误',
+        lastError: gL10n?.data_old_password_wrong ?? '原密码错误',
         lastFailure: VaultFailureKind.badPassword,
       );
       return false;
@@ -1917,12 +2001,13 @@ class VaultController extends Notifier<VaultState> {
     } on CbxException catch (e) {
       state = state.copyWith(
         busy: false,
-        lastError: '修改失败（${e.code}）',
+        lastError: gL10n?.data_change_failed_code(e.code) ??
+            '修改失败（${e.code}）',
         lastFailure: VaultFailureKind.meta,
       );
       return false;
     } catch (_) {
-      state = state.copyWith(busy: false, lastError: '修改失败');
+      state = state.copyWith(busy: false, lastError: gL10n?.data_change_failed ?? '修改失败');
       return false;
     } finally {
       if (hSecret != null) hSecret.fillRange(0, hSecret.length, 0);
@@ -1942,11 +2027,18 @@ class VaultController extends Notifier<VaultState> {
     final String? meta = state.metaJson;
     final int? h = state.handle;
     if (meta == null || h == null || state.phase != VaultPhase.unlocked) {
-      state = state.copyWith(lastError: '仅解锁状态可导出备份');
-      throw StateError('仅解锁状态可导出备份');
+      state = state.copyWith(
+        lastError: gL10n?.data_export_not_unlocked ??
+            '仅解锁状态可导出备份',
+      );
+      throw StateError(
+      gL10n?.data_export_not_unlocked ?? '仅解锁状态可导出备份',
+    );
     }
     if (password.isEmpty) {
-      state = state.copyWith(lastError: '请输入主密码');
+      state = state.copyWith(
+        lastError: gL10n?.data_enter_master_password ?? '请输入主密码',
+      );
       throw ArgumentError.value(password, 'password', '不能为空');
     }
     state = state.copyWith(busy: true, clearError: true);
@@ -2117,16 +2209,25 @@ String? validatePasswordChange({
   required String newPassword,
   required String confirmPassword,
 }) {
-  if (oldPassword.isEmpty) return '请输入原密码';
-  if (newPassword.isEmpty) return '请输入新密码';
+  if (oldPassword.isEmpty) {
+    return gL10n?.data_enter_old_password ?? '请输入原密码';
+  }
+  if (newPassword.isEmpty) {
+    return gL10n?.data_enter_new_password ?? '请输入新密码';
+  }
   // 新密码走完整硬策略（不再是“仅 12 位”）；原密码不应用新策略（旧 8–11 位可继续改密）。
   final MasterPasswordPolicyResult policy = evaluateNewMasterPassword(
     newPassword,
     label: '新密码',
   );
   if (!policy.accepted) return policy.message;
-  if (newPassword != confirmPassword) return '两次输入的新密码不一致';
-  if (newPassword == oldPassword) return '新密码与原密码相同（拒绝，换一个新密码）';
+  if (newPassword != confirmPassword) {
+    return gL10n?.data_password_mismatch ?? '两次输入的新密码不一致';
+  }
+  if (newPassword == oldPassword) {
+    return gL10n?.data_new_password_same_as_old ??
+        '新密码与原密码相同（拒绝，换一个新密码）';
+  }
   return null;
 }
 

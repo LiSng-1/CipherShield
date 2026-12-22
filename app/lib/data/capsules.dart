@@ -10,6 +10,7 @@ library;
 
 import 'dart:convert';
 
+import '../l10n/l10n.dart';
 import 'app_settings.dart';
 import 'models.dart';
 import 'smart_albums.dart';
@@ -33,18 +34,21 @@ enum CapsuleCondition {
 }
 
 /// 条件展示名（编辑面板表单单选用）。
-const Map<CapsuleCondition, String> kCapsuleConditionLabels =
+Map<CapsuleCondition, String> get kCapsuleConditionLabels =>
     <CapsuleCondition, String>{
-      CapsuleCondition.favorite: '收藏',
-      CapsuleCondition.unfavorite: '未收藏',
-      CapsuleCondition.inbox: '收件箱',
-      CapsuleCondition.unsorted: '未整理',
-      CapsuleCondition.large: '大文件',
-      CapsuleCondition.recentImport: '最近添加',
-      CapsuleCondition.lastMonth: '上个月',
-      CapsuleCondition.screenshots: '截图',
-      CapsuleCondition.camera: '相机',
-      CapsuleCondition.downloads: '下载',
+      CapsuleCondition.favorite: gL10n?.data_capsule_favorite ?? '收藏',
+      CapsuleCondition.unfavorite: gL10n?.data_capsule_unfavorite ?? '未收藏',
+      CapsuleCondition.inbox: gL10n?.data_capsule_inbox ?? '收件箱',
+      CapsuleCondition.unsorted: gL10n?.data_capsule_unsorted ?? '未整理',
+      CapsuleCondition.large: gL10n?.data_capsule_large ?? '大文件',
+      CapsuleCondition.recentImport:
+          gL10n?.data_capsule_recent_import ?? '最近添加',
+      CapsuleCondition.lastMonth: gL10n?.data_capsule_last_month ?? '上个月',
+      CapsuleCondition.screenshots:
+          gL10n?.data_smart_album_screenshots ?? '截图',
+      CapsuleCondition.camera: gL10n?.data_smart_album_camera ?? '相机',
+      CapsuleCondition.downloads:
+          gL10n?.data_smart_album_downloads ?? '下载',
     };
 
 /// 智能相簿类条件（按文件名/路径匹配）与既有 SmartAlbumKind 的对应。
@@ -57,16 +61,29 @@ SmartAlbumKind? _smartKindOf(CapsuleCondition c) => switch (c) {
 
 /// 条件的谓词摘要（编辑面板行副标题）。
 String capsuleConditionSummary(CapsuleCondition c) => switch (c) {
-  CapsuleCondition.favorite => '仅收藏的条目',
-  CapsuleCondition.unfavorite => '未收藏的条目',
-  CapsuleCondition.inbox => '收件箱中的条目',
-  CapsuleCondition.unsorted => '未进收件箱且未归入相簿',
-  CapsuleCondition.large => '大于等于设置里的大文件阈值',
-  CapsuleCondition.recentImport => '7 天内导入的条目',
-  CapsuleCondition.lastMonth => '拍摄于上个自然月',
-  CapsuleCondition.screenshots => '文件名/路径含截图关键词（同智能相簿）',
-  CapsuleCondition.camera => '文件名/路径含相机关键词（同智能相簿）',
-  CapsuleCondition.downloads => '文件名/路径含下载关键词（同智能相簿）',
+  CapsuleCondition.favorite =>
+    gL10n?.data_capsule_summary_favorite ?? '仅收藏的条目',
+  CapsuleCondition.unfavorite =>
+    gL10n?.data_capsule_summary_unfavorite ?? '未收藏的条目',
+  CapsuleCondition.inbox =>
+    gL10n?.data_capsule_summary_inbox ?? '收件箱中的条目',
+  CapsuleCondition.unsorted =>
+    gL10n?.data_capsule_summary_unsorted ?? '未进收件箱且未归入相簿',
+  CapsuleCondition.large =>
+    gL10n?.data_capsule_summary_large ?? '大于等于设置里的大文件阈值',
+  CapsuleCondition.recentImport =>
+    gL10n?.data_capsule_summary_recent_import ?? '7 天内导入的条目',
+  CapsuleCondition.lastMonth =>
+    gL10n?.data_capsule_summary_last_month ?? '拍摄于上个自然月',
+  CapsuleCondition.screenshots =>
+    gL10n?.data_capsule_summary_screenshots ??
+    '文件名/路径含截图关键词（同智能相簿）',
+  CapsuleCondition.camera =>
+    gL10n?.data_capsule_summary_camera ??
+    '文件名/路径含相机关键词（同智能相簿）',
+  CapsuleCondition.downloads =>
+    gL10n?.data_capsule_summary_downloads ??
+    '文件名/路径含下载关键词（同智能相簿）',
 };
 
 /// 按名取条件；未知 id 返回 null（损坏数据降级）。
@@ -147,66 +164,66 @@ class CapsulePreset {
 
 /// 内置预设目录；**数组顺序即默认显示顺序**，按 kind 过滤后必须与旧
 /// `_imageChips` / `_videoChips` 逐项一致（docs/18 §3.1，升级零变化）。
-const List<CapsulePreset> kCapsulePresets = <CapsulePreset>[
+List<CapsulePreset> get kCapsulePresets => <CapsulePreset>[
   CapsulePreset(
     id: 'all',
-    label: '全部',
+    label: gL10n?.data_capsule_all ?? '全部',
     image: true,
     video: true,
     condition: null,
   ),
   CapsulePreset(
     id: 'recent',
-    label: '最近添加',
+    label: gL10n?.data_capsule_recent_import ?? '最近添加',
     image: true,
     video: true,
     condition: CapsuleCondition.recentImport,
   ),
   CapsulePreset(
     id: 'favorite',
-    label: '收藏',
+    label: gL10n?.data_capsule_favorite ?? '收藏',
     image: true,
     video: true,
     condition: CapsuleCondition.favorite,
   ),
   CapsulePreset(
     id: 'large',
-    label: '大文件',
+    label: gL10n?.data_capsule_large ?? '大文件',
     image: true,
     video: true,
     condition: CapsuleCondition.large,
   ),
   CapsulePreset(
     id: 'screenshots',
-    label: '截图',
+    label: gL10n?.data_smart_album_screenshots ?? '截图',
     image: false,
     video: true,
     condition: CapsuleCondition.screenshots,
   ),
   CapsulePreset(
     id: 'inbox',
-    label: '收件箱',
+    label: gL10n?.data_capsule_inbox ?? '收件箱',
     image: true,
     video: true,
     condition: CapsuleCondition.inbox,
   ),
   CapsulePreset(
     id: 'lastMonth',
-    label: '上个月',
+    label: gL10n?.data_capsule_last_month ?? '上个月',
     image: true,
     video: true,
     condition: CapsuleCondition.lastMonth,
   ),
   CapsulePreset(
     id: 'unfavorite',
-    label: '未收藏',
+    label: gL10n?.data_capsule_unfavorite ?? '未收藏',
     image: true,
     video: true,
     condition: CapsuleCondition.unfavorite,
   ),
   CapsulePreset(
     id: 'unsorted',
-    label: '未整理',
+    label: gL10n?.data_capsule_unsorted ?? '未整理',
     image: true,
     video: false,
     condition: CapsuleCondition.unsorted,
@@ -223,9 +240,13 @@ CapsulePreset? presetById(String id) {
 
 /// 预设行副标题（条件摘要）。
 String presetSummary(CapsulePreset p) {
-  if (p.id == 'all') return '显示全部条目';
+  if (p.id == 'all') {
+    return gL10n?.data_capsule_summary_all ?? '显示全部条目';
+  }
   final CapsuleCondition? c = p.condition;
-  if (c == null) return '等同全部（无谓词）';
+  if (c == null) {
+    return gL10n?.data_capsule_summary_no_predicate ?? '等同全部（无谓词）';
+  }
   return capsuleConditionSummary(c);
 }
 
@@ -282,10 +303,16 @@ class CustomCapsule {
     final CapsuleCondition? c = condition;
     if (c != null) parts.add(kCapsuleConditionLabels[c] ?? c.name);
     final String kw = keyword.trim();
-    if (kw.isNotEmpty) parts.add('含「$kw」');
-    if (days > 0) parts.add('近 $days 天拍摄');
+    if (kw.isNotEmpty) {
+      parts.add(gL10n?.data_capsule_summary_keyword(kw) ?? '含「$kw」');
+    }
+    if (days > 0) {
+      parts.add(gL10n?.data_capsule_summary_days(days) ?? '近 $days 天拍摄');
+    }
     if (minSizeMb > 0) parts.add('≥ $minSizeMb MB');
-    if (parts.isEmpty) return '无条件（等同全部）';
+    if (parts.isEmpty) {
+      return gL10n?.data_capsule_summary_empty ?? '无条件（等同全部）';
+    }
     return parts.join(' · ');
   }
 

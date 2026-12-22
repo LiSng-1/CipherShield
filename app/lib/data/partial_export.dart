@@ -19,6 +19,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 import '../bridge/cbx_core.dart';
+import '../l10n/l10n.dart';
 import 'backup_service.dart';
 import 'export_service.dart' show exportMimeFor;
 import 'models.dart';
@@ -146,7 +147,9 @@ Future<PartialExportResult> exportPartialEncrypted({
   void Function(PartialExportProgress progress)? onProgress,
 }) async {
   if (selected.isEmpty) {
-    throw PartialExportException('没有选中任何条目');
+    throw PartialExportException(
+      gL10n?.data_export_partial_empty ?? '没有选中任何条目',
+    );
   }
   void report(
     PartialExportPhase phase,
@@ -202,7 +205,10 @@ Future<PartialExportResult> exportPartialEncrypted({
       );
       final String srcPath = '$vaultDir/objects/${e.id}.cbox';
       if (!File(srcPath).existsSync()) {
-        throw PartialExportException('对象缺失，已取消导出：${e.fileName}');
+        throw PartialExportException(
+          gL10n?.data_export_partial_object_missing(e.fileName) ??
+              '对象缺失，已取消导出：${e.fileName}',
+        );
       }
       final String partPath = '${tmpObjects.path}/${e.id}.cbox.part';
       final String donePath = '${tmpObjects.path}/${e.id}.cbox';
@@ -258,7 +264,10 @@ Future<PartialExportResult> exportPartialEncrypted({
       if (e.plainSha256.isNotEmpty &&
           actual.toLowerCase() != e.plainSha256.toLowerCase()) {
         File(partPath).deleteSync();
-        throw PartialExportException('源对象校验不符，已取消导出：${e.fileName}');
+        throw PartialExportException(
+          gL10n?.data_export_partial_verify_failed(e.fileName) ??
+              '源对象校验不符，已取消导出：${e.fileName}',
+        );
       }
       File(partPath).renameSync(donePath);
       pack.add(
@@ -304,7 +313,9 @@ Future<PartialExportResult> exportPartialEncrypted({
   } on PartialExportException {
     rethrow;
   } catch (error) {
-    throw PartialExportException('导出失败：$error');
+    throw PartialExportException(
+      gL10n?.data_export_partial_failed(error) ?? '导出失败：$error',
+    );
   } finally {
     if (!packed) {
       // 失败清理半成品输出（成功时由 _writeContainer 自校验后落盘）。

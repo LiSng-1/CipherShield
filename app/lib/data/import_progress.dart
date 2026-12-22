@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/l10n.dart';
+
 /// 批量导入当前所处阶段。界面据此显示文件进度或处理中的不确定进度。
 enum ImportPhase { preparing, reading, thumbnails, indexing }
 
@@ -42,10 +44,13 @@ class ImportProgress {
       : null;
 
   String get title => switch (phase) {
-    ImportPhase.preparing => '正在准备导入',
-    ImportPhase.reading => '正在加密导入',
-    ImportPhase.thumbnails => '正在生成缩略图',
-    ImportPhase.indexing => '正在写入保险箱索引',
+    ImportPhase.preparing =>
+      gL10n?.data_import_phase_preparing ?? '正在准备导入',
+    ImportPhase.reading => gL10n?.data_import_phase_reading ?? '正在加密导入',
+    ImportPhase.thumbnails =>
+      gL10n?.data_import_phase_thumbnails ?? '正在生成缩略图',
+    ImportPhase.indexing =>
+      gL10n?.data_import_phase_indexing ?? '正在写入保险箱索引',
   };
 }
 

@@ -6,6 +6,7 @@ import '../../data/vault_controller.dart';
 import '../../security/ime_guard.dart';
 import '../../security/password_generator.dart';
 import '../../security/password_policy.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_button.dart';
 import '../theme/ds_tokens.dart';
 import 'password_generator_actions.dart';
@@ -62,11 +63,15 @@ class _ChangePasswordSheetState extends ConsumerState<ChangePasswordSheet> {
         _new2.text = p;
         _error = null;
         _generatedPw = p;
-        _generatorNotice = '已生成并填入新密码与确认框（内容已隐藏）；请先复制保存，确认修改后无法再次查看。';
+        _generatorNotice = l10n(
+          context,
+        ).password_generator_filled_notice;
       });
     } catch (_) {
       // 不降级返回不合规样本；保留上一次成功生成值（如有），仅提示重试。
-      setState(() => _generatorNotice = '生成失败，请重试或手动输入强密码');
+      setState(
+        () => _generatorNotice = l10n(context).setup_generator_failed_notice,
+      );
     }
   }
 
@@ -77,10 +82,14 @@ class _ChangePasswordSheetState extends ConsumerState<ChangePasswordSheet> {
     try {
       await Clipboard.setData(ClipboardData(text: p));
       if (!mounted) return;
-      setState(() => _generatorNotice = '已复制到剪贴板；可能被其他应用或输入法读取，使用后请尽快清除剪贴板。');
+      setState(
+        () => _generatorNotice = l10n(context).setup_copy_done_notice,
+      );
     } catch (_) {
       if (!mounted) return;
-      setState(() => _generatorNotice = '复制失败，请重试；复制成功前请勿继续');
+      setState(
+        () => _generatorNotice = l10n(context).setup_copy_failed_notice,
+      );
     }
   }
 
@@ -115,11 +124,13 @@ class _ChangePasswordSheetState extends ConsumerState<ChangePasswordSheet> {
       _generatedPw = null;
       _generatorNotice = null;
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('主密码已修改')));
+          .showSnackBar(SnackBar(content: Text(l10n(context).password_changed_snack)));
       Navigator.of(context).pop();
     } else {
       setState(
-        () => _error = ref.read(vaultControllerProvider).lastError ?? '修改失败',
+        () => _error =
+            ref.read(vaultControllerProvider).lastError ??
+            l10n(context).data_change_failed,
       );
     }
   }
@@ -129,7 +140,7 @@ class _ChangePasswordSheetState extends ConsumerState<ChangePasswordSheet> {
     final VaultState vault = ref.watch(vaultControllerProvider);
     final MasterPasswordAssessment assessment = assessMasterPassword(
       _new.text,
-      label: '新密码',
+      label: l10n(context).security_label_new_password,
     );
     final bool hasGenerated = _generatedPw != null && _new.text == _generatedPw;
     return Material(
@@ -147,13 +158,13 @@ class _ChangePasswordSheetState extends ConsumerState<ChangePasswordSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              const Text(
-                '修改主密码',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              Text(
+                l10n(context).settings_change_password_title,
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: DsSpace.xs),
               Text(
-                '验证原密码后设置新密码；已加密数据不受影响（仅重新包裹根密钥）。',
+                l10n(context).password_change_desc,
                 style: TextStyle(
                   fontSize: 12.5,
                   color: DsColors.textSecondary,
@@ -165,7 +176,7 @@ class _ChangePasswordSheetState extends ConsumerState<ChangePasswordSheet> {
                 child: SecretField(
                   key: const ValueKey('secret.change.old'),
                   controller: _old,
-                  hint: '原密码',
+                  hint: l10n(context).password_old_hint,
                   onChanged: (_) => setState(() => _error = null),
                 ),
               ),
@@ -174,7 +185,7 @@ class _ChangePasswordSheetState extends ConsumerState<ChangePasswordSheet> {
                 child: SecretField(
                   key: const ValueKey('secret.change.new'),
                   controller: _new,
-                  hint: '新密码（至少 $kMinMasterPasswordLength 位，避免常见口令和简单模式）',
+                  hint: l10n(context).password_new_hint(kMinMasterPasswordLength),
                   onChanged: (_) => _onNewChanged(),
                 ),
               ),
@@ -192,7 +203,7 @@ class _ChangePasswordSheetState extends ConsumerState<ChangePasswordSheet> {
                 child: SecretField(
                   key: const ValueKey('secret.change.confirm'),
                   controller: _new2,
-                  hint: '再次输入新密码',
+                  hint: l10n(context).password_confirm_new_hint,
                   onChanged: (_) => _onNewChanged(),
                 ),
               ),
@@ -234,13 +245,13 @@ class _ChangePasswordSheetState extends ConsumerState<ChangePasswordSheet> {
                 overflowAlignment: OverflowBarAlignment.end,
                 children: <Widget>[
                   DsButton(
-                    label: '取消',
+                    label: l10n(context).common_cancel,
                     tone: DsButtonTone.ghost,
                     expand: false,
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                   DsButton(
-                    label: '确认修改',
+                    label: l10n(context).password_change_confirm,
                     loading: vault.busy,
                     expand: false,
                     onPressed: vault.busy ? null : _submit,

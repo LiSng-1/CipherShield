@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/app_settings.dart';
+import '../../l10n/l10n.dart';
 import '../theme/ds_tokens.dart';
 
 /// 默认应用背景预设 id（与 [AppSettings.appBgPreset] 的出厂默认值一致）。
@@ -54,39 +55,42 @@ class BackdropPreset {
 
 /// 6 个内置预设；第一个（classic）是默认值，浅色/深色下随 [DsColors.bg] 动态取色
 /// （见 [resolvedPresetColors]），这里保留占位浅色值。
-const List<BackdropPreset> kBackdropPresets = <BackdropPreset>[
+///
+/// label 经 [gL10n] 取本地化显示名（key `backdrop_preset_*`），缓存未同步时回退
+/// 模板中文原文（与 arb 中文逐字一致）。
+List<BackdropPreset> get kBackdropPresets => <BackdropPreset>[
   BackdropPreset(
     id: kDefaultBackdropPresetId,
-    label: '经典浅色',
+    label: gL10n?.backdrop_preset_classic ?? '经典浅色',
     colors: <Color>[Color(0xFFFFFFFF), Color(0xFFECEFFA), Color(0xFFFFFFFF)],
   ),
   BackdropPreset(
     id: 'dawn',
-    label: '晨曦',
+    label: gL10n?.backdrop_preset_dawn ?? '晨曦',
     colors: <Color>[Color(0xFFF1C4D4), Color(0xFFF5D6B5), Color(0xFFE7D9F2)],
     brightness: 0.35,
   ),
   BackdropPreset(
     id: 'ocean',
-    label: '海雾',
+    label: gL10n?.backdrop_preset_ocean ?? '海雾',
     colors: <Color>[Color(0xFF9CC5E4), Color(0xFFB3D9DD), Color(0xFFC0D0EE)],
     brightness: 0.35,
   ),
   BackdropPreset(
     id: 'forest',
-    label: '松林',
+    label: gL10n?.backdrop_preset_forest ?? '松林',
     colors: <Color>[Color(0xFFA6CBAD), Color(0xFFC3DBBE), Color(0xFFDDE3B4)],
     brightness: 0.4,
   ),
   BackdropPreset(
     id: 'dusk',
-    label: '暮色',
+    label: gL10n?.backdrop_preset_dusk ?? '暮色',
     colors: <Color>[Color(0xFFC0AFE2), Color(0xFFB4C1EB), Color(0xFFE5B9C9)],
     brightness: 0.32,
   ),
   BackdropPreset(
     id: 'sand',
-    label: '暖沙',
+    label: gL10n?.backdrop_preset_sand ?? '暖沙',
     colors: <Color>[Color(0xFFE9C797), Color(0xFFEFD9AE), Color(0xFFE6CFB8)],
     brightness: 0.35,
   ),

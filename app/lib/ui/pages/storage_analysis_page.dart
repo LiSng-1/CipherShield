@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/library_controller.dart';
 import '../../data/models.dart';
+import '../../l10n/l10n.dart';
 import '../theme/ds_tokens.dart';
 
 /// 存储分析（M5 / A9）：明文统计 + 密文占盘。
@@ -80,7 +81,7 @@ class _StorageAnalysisPageState extends ConsumerState<StorageAnalysisPage> {
     final int thumbCache = ref.read(libraryProvider.notifier).thumbCacheBytes;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('存储分析')),
+      appBar: AppBar(title: Text(l10n(context).storage_title)),
       body: ListView(
         padding: const EdgeInsets.all(DsSpace.lg),
         children: [
@@ -89,34 +90,34 @@ class _StorageAnalysisPageState extends ConsumerState<StorageAnalysisPage> {
               children: [
                 _row(
                   Icons.photo_library_outlined,
-                  '图片（${images.length}）',
+                  l10n(context).storage_kind_images(images.length),
                   _fmt(sumOf(images)),
                 ),
                 _row(
                   Icons.video_library_outlined,
-                  '视频（${videos.length}）',
+                  l10n(context).storage_kind_videos(videos.length),
                   _fmt(sumOf(videos)),
                 ),
                 _row(
                   Icons.insert_drive_file_outlined,
-                  '文件（${files.length}）',
+                  l10n(context).storage_kind_files(files.length),
                   _fmt(sumOf(files)),
                 ),
                 const Divider(height: 1),
                 _row(
                   Icons.data_usage_rounded,
-                  '活动内容明文合计（${active.length} 项）',
+                  l10n(context).storage_active_total(active.length),
                   _fmt(lib.totalPlainBytes),
                 ),
                 _row(
                   Icons.delete_outline_rounded,
-                  '回收站（${lib.recycled.length} 项）',
+                  l10n(context).storage_trash_row(lib.recycled.length),
                   _fmt(lib.recycledBytes),
                 ),
                 _row(
                   Icons.photo_album_outlined,
-                  '相簿',
-                  '${lib.albums.length} 个',
+                  l10n(context).album_title,
+                  l10n(context).storage_album_count(lib.albums.length),
                 ),
               ],
             ),
@@ -127,7 +128,7 @@ class _StorageAnalysisPageState extends ConsumerState<StorageAnalysisPage> {
               children: [
                 _row(
                   Icons.lock_outline_rounded,
-                  '缩略图内存缓存（LRU）',
+                  l10n(context).storage_thumb_cache,
                   _fmt(thumbCache),
                 ),
                 FutureBuilder<int>(
@@ -135,8 +136,10 @@ class _StorageAnalysisPageState extends ConsumerState<StorageAnalysisPage> {
                   builder: (BuildContext context, AsyncSnapshot<int> snap) =>
                       _row(
                         Icons.sd_storage_outlined,
-                        'vault 目录实际占盘（密文+meta）',
-                        snap.hasData ? _fmt(snap.data!) : '计算中…',
+                        l10n(context).storage_vault_disk,
+                        snap.hasData
+                            ? _fmt(snap.data!)
+                            : l10n(context).storage_calculating,
                       ),
                 ),
               ],
@@ -146,7 +149,7 @@ class _StorageAnalysisPageState extends ConsumerState<StorageAnalysisPage> {
           Padding(
             padding: EdgeInsets.symmetric(horizontal: DsSpace.sm),
             child: Text(
-              '「明文合计」按解密后大小统计；实际写入磁盘的是 CBOX 密文对象与加密缩略图。',
+              l10n(context).storage_note,
               style: TextStyle(
                 fontSize: 12.5,
                 color: DsColors.textSecondary,
@@ -159,7 +162,7 @@ class _StorageAnalysisPageState extends ConsumerState<StorageAnalysisPage> {
             child: TextButton.icon(
               onPressed: _refresh,
               icon: const Icon(Icons.refresh_rounded),
-              label: const Text('刷新'),
+              label: Text(l10n(context).storage_refresh),
             ),
           ),
         ],

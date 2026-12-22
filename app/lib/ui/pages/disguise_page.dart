@@ -2,12 +2,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/security_bridge.dart';
 import '../../data/disguise_apps.g.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_card.dart';
 import '../theme/ds_tokens.dart';
 
-/// 伪装壳选择：默认入口 + 10 个内置通用图标 + 306 个内置原创通用形象
-/// （抽象图标 + 去标识化名称，见 data/disguise_apps.g.dart）。所有选择都先在
-/// 预览弹窗里确认，再切换 Android activity-alias；
+/// 伪装壳选择：默认入口 + 10 个内置通用图标 + 从导出清单嵌入的 306 个真实应用
+/// 名称/图标。所有选择都先在预览弹窗里确认，再切换 Android activity-alias；
 /// 数据与保险箱完全不受影响。
 class DisguisePage extends StatefulWidget {
   const DisguisePage({super.key});
@@ -63,11 +63,15 @@ class _DisguisePageState extends State<DisguisePage> {
 
   String _currentSubtitle() {
     final String id = _current ?? kDefaultDisguiseId;
-    if (id == kDefaultDisguiseId) return '默认入口 · 密盾';
+    if (id == kDefaultDisguiseId) {
+      return l10n(context).disguise_default_subtitle;
+    }
     final DisguiseShell? s = _builtinById(id);
-    if (s != null) return '内置伪装入口';
+    if (s != null) return l10n(context).disguise_builtin_subtitle;
     final DisguiseAppOption? a = _appById(id);
-    return a == null ? '当前伪装入口' : a.packageName;
+    return a == null
+        ? l10n(context).disguise_current_fallback
+        : a.packageName;
   }
 
   Widget _currentIcon(double size) {
@@ -100,7 +104,9 @@ class _DisguisePageState extends State<DisguisePage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          ok ? '桌面图标已切换为「$label」，桌面入口可能稍后刷新' : '切换失败（仅 Android 支持）',
+          ok
+              ? l10n(context).disguise_switched_snack(label)
+              : l10n(context).disguise_switch_failed,
         ),
       ),
     );
@@ -186,8 +192,8 @@ class _DisguisePageState extends State<DisguisePage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          '伪装壳',
+        title: Text(
+          l10n(context).disguise_title,
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
         ),
       ),
@@ -205,8 +211,7 @@ class _DisguisePageState extends State<DisguisePage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   Text(
-                    '选择桌面图标与名称。所有图标都已内置在本机，不联网；'
-                    '点击任意应用可先预览，确认后才会切换。切换期间原入口隐藏，数据与保险箱不受影响。',
+                    l10n(context).disguise_intro,
                     style: TextStyle(
                       fontSize: 12.5,
                       color: DsColors.textSecondary,
@@ -226,7 +231,7 @@ class _DisguisePageState extends State<DisguisePage> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
                               Text(
-                                '当前使用',
+                                l10n(context).disguise_current_label,
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   color: DsColors.textTertiary,
@@ -235,7 +240,9 @@ class _DisguisePageState extends State<DisguisePage> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                _current == null ? '读取中…' : _currentLabel(),
+                                _current == null
+                                    ? l10n(context).disguise_loading
+                                    : _currentLabel(),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -260,7 +267,7 @@ class _DisguisePageState extends State<DisguisePage> {
                         TextButton(
                           key: const ValueKey('disguise.current.preview'),
                           onPressed: _current == null ? null : _previewCurrent,
-                          child: const Text('预览'),
+                          child: Text(l10n(context).disguise_preview),
                         ),
                       ],
                     ),
@@ -273,13 +280,13 @@ class _DisguisePageState extends State<DisguisePage> {
                     textInputAction: TextInputAction.search,
                     onChanged: (String v) => setState(() => _query = v),
                     decoration: InputDecoration(
-                      hintText: '搜索应用名称或包名',
+                      hintText: l10n(context).disguise_search_hint,
                       isDense: true,
                       prefixIcon: const Icon(Icons.search_rounded, size: 20),
                       suffixIcon: _query.isEmpty
                           ? null
                           : IconButton(
-                              tooltip: '清空搜索',
+                              tooltip: l10n(context).disguise_search_clear,
                               onPressed: () {
                                 _search.clear();
                                 setState(() => _query = '');
@@ -320,8 +327,9 @@ class _DisguisePageState extends State<DisguisePage> {
               ),
               sliver: SliverToBoxAdapter(
                 child: _SectionHeader(
-                  title: '默认与内置入口',
-                  trailing: '${kDisguiseShells.length + 1} 个',
+                  title: l10n(context).disguise_section_builtin,
+                  trailing:
+                      l10n(context).disguise_count(kDisguiseShells.length + 1),
                 ),
               ),
             ),
@@ -344,7 +352,7 @@ class _DisguisePageState extends State<DisguisePage> {
                         onTap: () => _previewBuiltin(
                           kDefaultDisguiseId,
                           kDefaultDisguiseLabel,
-                          '默认入口 · 密盾',
+                          l10n(context).disguise_default_subtitle,
                         ),
                       );
                     }
@@ -354,7 +362,11 @@ class _DisguisePageState extends State<DisguisePage> {
                       label: s.label,
                       icon: Icons.apps_rounded,
                       selected: _current == s.id,
-                      onTap: () => _previewBuiltin(s.id, s.label, '内置伪装入口'),
+                      onTap: () => _previewBuiltin(
+                        s.id,
+                        s.label,
+                        l10n(context).disguise_builtin_subtitle,
+                      ),
                     );
                   },
                 ),
@@ -370,7 +382,9 @@ class _DisguisePageState extends State<DisguisePage> {
             ),
             sliver: SliverToBoxAdapter(
               child: _SectionHeader(
-                title: _query.trim().isEmpty ? '内置形象' : '搜索结果',
+                title: _query.trim().isEmpty
+                    ? l10n(context).disguise_section_apps
+                    : l10n(context).disguise_section_results,
                 trailing: '${filtered.length} / ${kDisguiseApps.length}',
               ),
             ),
@@ -391,7 +405,9 @@ class _DisguisePageState extends State<DisguisePage> {
                       ),
                       const SizedBox(height: DsSpace.sm),
                       Text(
-                        '没有匹配「${_query.trim()}」的形象',
+                        l10n(context).disguise_search_empty(
+                          _query.trim(),
+                        ),
                         style: TextStyle(
                           fontSize: 13.5,
                           color: DsColors.textSecondary,
@@ -399,7 +415,7 @@ class _DisguisePageState extends State<DisguisePage> {
                       ),
                       const SizedBox(height: DsSpace.xs),
                       Text(
-                        '试试形象名称或包名的一部分，例如「晨光」或 app001',
+                        l10n(context).disguise_search_empty_hint,
                         style: TextStyle(
                           fontSize: 11.5,
                           color: DsColors.textTertiary,
@@ -749,7 +765,7 @@ class _DisguisePreviewDialog extends StatelessWidget {
               Row(
                 children: <Widget>[
                   Text(
-                    '伪装壳预览',
+                    l10n(context).disguise_preview_title,
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -769,7 +785,7 @@ class _DisguisePreviewDialog extends StatelessWidget {
                         borderRadius: BorderRadius.circular(DsRadius.pill),
                       ),
                       child: Text(
-                        '使用中',
+                        l10n(context).disguise_in_use,
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
@@ -815,8 +831,7 @@ class _DisguisePreviewDialog extends StatelessWidget {
                   ),
                 ),
                 child: Text(
-                  '确认后桌面图标与名称会变为上方预览，原桌面入口将隐藏。'
-                  '当前打开的页面、数据和保险箱不受影响。',
+                  l10n(context).disguise_confirm_note,
                   style: TextStyle(
                     fontSize: 12,
                     color: DsColors.textSecondary,
@@ -836,7 +851,7 @@ class _DisguisePreviewDialog extends StatelessWidget {
                           borderRadius: BorderRadius.circular(DsRadius.md),
                         ),
                       ),
-                      child: const Text('取消'),
+                      child: Text(l10n(context).common_cancel),
                     ),
                   ),
                   const SizedBox(width: DsSpace.sm),
@@ -852,7 +867,11 @@ class _DisguisePreviewDialog extends StatelessWidget {
                           borderRadius: BorderRadius.circular(DsRadius.md),
                         ),
                       ),
-                      child: Text(isCurrent ? '当前使用中' : '使用此图标与名称'),
+                      child: Text(
+                        isCurrent
+                            ? l10n(context).disguise_confirm_current
+                            : l10n(context).disguise_confirm_use,
+                      ),
                     ),
                   ),
                 ],

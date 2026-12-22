@@ -13,6 +13,7 @@ import '../../data/partial_export.dart';
 import '../../security/app_lock.dart';
 import '../../security/ime_guard.dart';
 import '../../security/password_policy.dart';
+import '../../l10n/l10n.dart';
 import '../ds/ds_button.dart';
 import '../ds/ds_misc.dart';
 import '../theme/ds_tokens.dart';
@@ -66,14 +67,14 @@ Future<void> showPartialExportSheet(
   final int? handle = lib.currentHandle;
   final String? dir = lib.vaultDir;
   if (handle == null || dir == null) {
-    _toast(context, '保险箱未解锁');
+    _toast(context, l10n(context).home_snack_locked);
     return;
   }
   // 生物识别等待、导出密码弹层等待用户输入期间都不持有自动锁闸门。
   if (!await BiometricBridge.instance.confirmSensitive(
-    '确认加密导出 ${entries.length} 个文件？',
+    l10n(context).backup_confirm_partial_export(entries.length),
   )) {
-    if (context.mounted) _toast(context, '已取消导出');
+    if (context.mounted) _toast(context, l10n(context).backup_export_cancelled);
     return;
   }
   if (!context.mounted) return;
@@ -82,7 +83,7 @@ Future<void> showPartialExportSheet(
     builder: (BuildContext ctx) => _ExportPasswordSheet(count: entries.length),
   );
   if (password == null || password.isEmpty) {
-    if (context.mounted) _toast(context, '已取消导出');
+    if (context.mounted) _toast(context, l10n(context).backup_export_cancelled);
     return;
   }
   if (!context.mounted) return;
@@ -97,7 +98,9 @@ Future<void> showPartialExportSheet(
       mime: kBackupExportMime,
     );
     if (target == null) {
-      if (context.mounted) _toast(context, '已取消导出');
+      if (context.mounted) {
+        _toast(context, l10n(context).backup_export_cancelled);
+      }
       return;
     }
   }
@@ -145,7 +148,7 @@ class _ExportPasswordSheetState extends State<_ExportPasswordSheet> {
       return;
     }
     if (password != _pw2.text) {
-      setState(() => _error = '两次输入的导出密码不一致');
+      setState(() => _error = l10n(context).backup_export_password_mismatch);
       return;
     }
     Navigator.of(context).pop(password);
@@ -159,14 +162,13 @@ class _ExportPasswordSheetState extends State<_ExportPasswordSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
-            '设置导出密码',
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+          Text(
+            l10n(context).backup_set_export_password_title,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: DsSpace.sm),
           Text(
-            '将导出 ${widget.count} 个文件的加密包（.cbbx）。导出密码独立于主密码：'
-            '解密工具 / 恢复时凭此密码打开，**遗忘后无法找回**，请妥善保管。',
+            l10n(context).backup_set_export_password_desc(widget.count),
             style: TextStyle(
               fontSize: 12.5,
               height: 1.5,
@@ -175,13 +177,16 @@ class _ExportPasswordSheetState extends State<_ExportPasswordSheet> {
           ),
           const SizedBox(height: DsSpace.lg),
           ImeGuard(
-            child: SecretField(controller: _pw, hint: '导出密码（至少 12 位）'),
+            child: SecretField(
+              controller: _pw,
+              hint: l10n(context).backup_export_password_hint,
+            ),
           ),
           const SizedBox(height: DsSpace.md),
           ImeGuard(
             child: SecretField(
               controller: _pw2,
-              hint: '再次输入导出密码',
+              hint: l10n(context).backup_export_password_confirm_hint,
               onSubmitted: (_) => _submit(),
             ),
           ),
@@ -193,10 +198,13 @@ class _ExportPasswordSheetState extends State<_ExportPasswordSheet> {
             ),
           ],
           const SizedBox(height: DsSpace.xl),
-          DsButton(label: '开始导出', onPressed: _submit),
+          DsButton(
+            label: l10n(context).backup_start_export,
+            onPressed: _submit,
+          ),
           const SizedBox(height: DsSpace.sm),
           DsButton(
-            label: '取消',
+            label: l10n(context).common_cancel,
             tone: DsButtonTone.tonal,
             onPressed: () => Navigator.of(context).pop(),
           ),
@@ -237,7 +245,7 @@ class _PartialExportProgressSheetState
     extends State<_PartialExportProgressSheet> {
   _Phase _phase = _Phase.transcode;
   double _value = 0;
-  String _status = '准备导出…';
+  String _status = '';
   String? _error;
   String? _dest;
 
@@ -271,11 +279,21 @@ class _PartialExportProgressSheetState
                   ? 0
                   : (p.writtenBytes / p.totalBytes).clamp(0.0, 1.0);
               _status = switch (p.phase) {
-                PartialExportPhase.preparing => '准备导出…',
+                PartialExportPhase.preparing =>
+                  l10n(context).backup_status_preparing,
                 PartialExportPhase.transcoding =>
-                  '正在加密打包 ${p.doneEntries + 1} / ${p.totalEntries}'
-                      '${p.currentName == null ? '' : '：${p.currentName}'}',
-                PartialExportPhase.packing => '正在写入加密包…',
+                  p.currentName == null
+                      ? l10n(context).backup_status_packing(
+                          '${p.doneEntries + 1}',
+                          p.totalEntries,
+                        )
+                      : l10n(context).backup_status_packing_named(
+                          '${p.doneEntries + 1}',
+                          p.currentName!,
+                          p.totalEntries,
+                        ),
+                PartialExportPhase.packing =>
+                  l10n(context).backup_status_writing,
               };
             });
           },
@@ -283,7 +301,7 @@ class _PartialExportProgressSheetState
         if (!mounted) return;
         setState(() {
           _phase = _Phase.copy;
-          _status = '正在保存到目标位置…';
+          _status = l10n(context).backup_status_saving;
           _value = 0;
         });
         if (widget.safTarget != null) {
@@ -303,7 +321,10 @@ class _PartialExportProgressSheetState
           if (!mounted) return;
           setState(() {
             _phase = _Phase.done;
-            _status = '导出完成：${_dest!}（${_fmtBytes(written)}）';
+            _status = l10n(context).backup_status_done_dest(
+              _dest!,
+              _fmtBytes(written),
+            );
           });
         } else {
           // 桌面 / 测试：直接落到导出目录。
@@ -317,7 +338,10 @@ class _PartialExportProgressSheetState
           setState(() {
             _phase = _Phase.done;
             _dest = dest.path;
-            _status = '导出完成：${dest.path}（${_fmtBytes(dest.lengthSync())}）';
+            _status = l10n(context).backup_status_done_dest(
+              dest.path,
+              _fmtBytes(dest.lengthSync()),
+            );
           });
         }
       });
@@ -330,7 +354,7 @@ class _PartialExportProgressSheetState
         _phase = _Phase.failed;
         _error = error is PartialExportException
             ? error.message
-            : '导出失败：$error';
+            : l10n(context).data_export_partial_failed(error);
       });
     }
   }
@@ -348,10 +372,10 @@ class _PartialExportProgressSheetState
           children: [
             Text(
               switch (_phase) {
-                _Phase.transcode => '正在加密导出',
-                _Phase.copy => '正在保存',
-                _Phase.done => '导出完成',
-                _Phase.failed => '导出失败',
+                _Phase.transcode => l10n(context).backup_title_encrypting,
+                _Phase.copy => l10n(context).backup_title_saving,
+                _Phase.done => l10n(context).backup_title_done,
+                _Phase.failed => l10n(context).backup_title_failed,
               },
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
@@ -375,7 +399,10 @@ class _PartialExportProgressSheetState
               ),
             const SizedBox(height: DsSpace.md),
             Text(
-              _error ?? _status,
+              _error ??
+                  (_status.isEmpty
+                      ? l10n(context).backup_status_preparing
+                      : _status),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 13,
@@ -386,7 +413,7 @@ class _PartialExportProgressSheetState
             if (_phase == _Phase.done) ...[
               const SizedBox(height: DsSpace.sm),
               Text(
-                '加密包由导出密码保护；请牢记密码——遗忘后无法打开。',
+                l10n(context).backup_done_password_reminder,
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 11.5, color: DsColors.textTertiary),
               ),
@@ -394,7 +421,7 @@ class _PartialExportProgressSheetState
             if (!running) ...[
               const SizedBox(height: DsSpace.xl),
               DsButton(
-                label: '完成',
+                label: l10n(context).common_done,
                 onPressed: () => Navigator.of(context).pop(),
               ),
             ],

@@ -5,6 +5,8 @@ import 'dart:ui' as ui;
 
 import 'package:image/image.dart' as img;
 
+import '../l10n/l10n.dart';
+
 /// 图片编辑器归一化坐标点（0..1，相对操作执行时的当前图像）。
 class EditPoint {
   const EditPoint(this.x, this.y);
@@ -124,12 +126,13 @@ enum ImageFilterPreset { original, mono, warm, cool, film, vivid }
 
 extension ImageFilterPresetLabel on ImageFilterPreset {
   String get label => switch (this) {
-    ImageFilterPreset.original => '原图',
-    ImageFilterPreset.mono => '黑白',
-    ImageFilterPreset.warm => '暖阳',
-    ImageFilterPreset.cool => '冷调',
-    ImageFilterPreset.film => '胶片',
-    ImageFilterPreset.vivid => '鲜明',
+    ImageFilterPreset.original =>
+      gL10n?.data_editor_filter_original ?? '原图',
+    ImageFilterPreset.mono => gL10n?.data_editor_filter_mono ?? '黑白',
+    ImageFilterPreset.warm => gL10n?.data_editor_filter_warm ?? '暖阳',
+    ImageFilterPreset.cool => gL10n?.data_editor_filter_cool ?? '冷调',
+    ImageFilterPreset.film => gL10n?.data_editor_filter_film ?? '胶片',
+    ImageFilterPreset.vivid => gL10n?.data_editor_filter_vivid ?? '鲜明',
   };
 }
 
@@ -178,8 +181,22 @@ class ImageTooLargeException implements Exception {
     final String limit = (maxPixels / 1000000).toStringAsFixed(
       maxPixels % 1000000 == 0 ? 0 : 1,
     );
-    return '图片过大（$width×$height，约 $actual MP），'
-        '超过编辑器$action上限 $limit MP，请先缩小图片后再编辑';
+    // action 是调用方传入的操作名（默认「保存」，预览路径传「预览」）；
+    // 两个已知值映射到本地化 key，未知值原样嵌入。
+    final String actionLabel = switch (action) {
+      '保存' => gL10n?.data_editor_action_save ?? '保存',
+      '预览' => gL10n?.data_editor_action_preview ?? '预览',
+      _ => action,
+    };
+    return gL10n?.data_editor_image_too_large(
+          actionLabel,
+          height,
+          limit,
+          actual,
+          width,
+        ) ??
+        '图片过大（$width×$height，约 $actual MP），'
+            '超过编辑器$action上限 $limit MP，请先缩小图片后再编辑';
   }
 }
 
@@ -487,7 +504,9 @@ img.Image _ensureRgba(img.Image image) =>
 
 img.Image _decodeAndOrient(Uint8List bytes) {
   final img.Image? decoded = img.decodeImage(bytes);
-  if (decoded == null) throw const FormatException('无法解码这张图片');
+  if (decoded == null) {
+    throw FormatException(gL10n?.data_editor_decode_failed ?? '无法解码这张图片');
+  }
   return _ensureRgba(_bakeOrientationIfNeeded(decoded));
 }
 
@@ -613,12 +632,14 @@ void _applyColorMatrix(img.Image image, List<double> m) {
 /// 其它格式（引擎解码不可用时的纯 Dart 回退）仍受像素上限保护，超限明确抛错而非 OOM。
 img.Image _decodePreviewImage(Uint8List bytes, {required int maxDimension}) {
   final img.Decoder? decoder = img.findDecoderForData(bytes);
-  if (decoder == null) throw const FormatException('无法解码这张图片');
+  if (decoder == null) {
+    throw FormatException(gL10n?.data_editor_decode_failed ?? '无法解码这张图片');
+  }
   img.Image? decoded;
   if (decoder is img.JpegDecoder) {
     final img.DecodeInfo? info = img.JpegDecoder().startDecode(bytes);
     if (info == null || info.width <= 0 || info.height <= 0) {
-      throw const FormatException('无法解码这张图片');
+      throw FormatException(gL10n?.data_editor_decode_failed ?? '无法解码这张图片');
     }
     // 选“采样后长边仍 >= maxDimension”的最大采样倍数（1/2/4/8），
     // 剩余的缩小交给后面一次 copyResize（linear）。
@@ -629,13 +650,13 @@ img.Image _decodePreviewImage(Uint8List bytes, {required int maxDimension}) {
     );
     final img.JpegDecoder jpeg = img.JpegDecoder(scale: scale);
     if (jpeg.startDecode(bytes) == null) {
-      throw const FormatException('无法解码这张图片');
+      throw FormatException(gL10n?.data_editor_decode_failed ?? '无法解码这张图片');
     }
     decoded = jpeg.decodeFrame(0);
   } else {
     final img.DecodeInfo? info = decoder.startDecode(bytes);
     if (info == null || info.width <= 0 || info.height <= 0) {
-      throw const FormatException('无法解码这张图片');
+      throw FormatException(gL10n?.data_editor_decode_failed ?? '无法解码这张图片');
     }
     if (info.width * info.height > kEditorMaxPreviewFallbackPixels) {
       throw ImageTooLargeException(
@@ -647,7 +668,9 @@ img.Image _decodePreviewImage(Uint8List bytes, {required int maxDimension}) {
     }
     decoded = decoder.decodeFrame(0);
   }
-  if (decoded == null) throw const FormatException('无法解码这张图片');
+  if (decoded == null) {
+    throw FormatException(gL10n?.data_editor_decode_failed ?? '无法解码这张图片');
+  }
   return _ensureRgba(_bakeOrientationIfNeeded(decoded));
 }
 

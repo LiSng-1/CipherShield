@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../security/password_policy.dart';
+import '../../l10n/l10n.dart';
 import '../theme/ds_tokens.dart';
 
 /// 主密码强度条 + 档位徽标（SetupPage / ChangePasswordSheet 共用同一口径）。
@@ -33,8 +34,12 @@ class PasswordStrengthMeter extends StatelessWidget {
             PasswordStrengthBand.fair => DsColors.warning,
             PasswordStrengthBand.strong => DsColors.success,
           };
-    final String label = empty ? '强度' : assessment.strengthLabel;
-    final String semanticLabel = empty ? '密码强度：尚未输入' : '密码强度：$label';
+    final String label = empty
+        ? l10n(context).password_strength_empty_label
+        : assessment.strengthLabel;
+    final String semanticLabel = empty
+        ? l10n(context).password_strength_semantic_empty
+        : l10n(context).password_strength_semantic(label);
     return Semantics(
       container: true,
       label: semanticLabel,

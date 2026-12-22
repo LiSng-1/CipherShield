@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/env_check_bridge.dart';
+import '../../l10n/l10n.dart';
 import '../../security/security_log.dart';
 import '../ds/ds_button.dart';
 import '../theme/ds_tokens.dart';
@@ -45,13 +46,16 @@ class _EnvCheckPageState extends ConsumerState<EnvCheckPage> {
     }
   }
 
-  String _groupTitle(String group) => switch (group) {
-    'root' => 'Root 痕迹（文件/目录）',
-    'manager' => 'Root 管理器 / 相关应用',
-    'system' => '系统签名与属性',
-    'probe' => '主动探测',
-    _ => '其他',
-  };
+  String _groupTitle(String group) {
+    final AppLocalizations loc = l10n(context);
+    return switch (group) {
+      'root' => loc.security_env_group_root,
+      'manager' => loc.security_env_group_manager,
+      'system' => loc.security_env_group_system,
+      'probe' => loc.security_env_group_probe,
+      _ => loc.security_env_group_other,
+    };
+  }
 
   IconData _groupIcon(String group) => switch (group) {
     'root' => Icons.folder_special_outlined,
@@ -72,14 +76,18 @@ class _EnvCheckPageState extends ConsumerState<EnvCheckPage> {
       'other',
     ];
     return Scaffold(
-      appBar: AppBar(title: const Text('环境检测')),
+      appBar: AppBar(title: Text(l10n(context).security_env_check_title)),
       body: ListView(
         padding: const EdgeInsets.all(DsSpace.lg),
         children: [
           _SummaryCard(report: report, running: _running),
           const SizedBox(height: DsSpace.md),
           DsButton(
-            label: _running ? '检测中…' : (report == null ? '开始检测' : '重新检测'),
+            label: _running
+                ? l10n(context).security_env_check_running
+                : (report == null
+                      ? l10n(context).security_env_check_start
+                      : l10n(context).security_env_check_retry),
             icon: Icons.radar_outlined,
             loading: _running,
             onPressed: _running ? null : _run,
@@ -93,9 +101,7 @@ class _EnvCheckPageState extends ConsumerState<EnvCheckPage> {
               )),
           const SizedBox(height: DsSpace.lg),
           Text(
-            '说明：本检测为只读探测，不执行任何清理/阻断操作，也不影响解锁与数据。'
-            '检测结果仅供参考，不保证 100% 准确——隐藏 root（Magisk DenyList/Zygisk、'
-            '改名/隐藏挂载等）可能绕过检测；「未发现」不代表设备一定未 root。',
+            l10n(context).security_env_check_disclaimer,
             style: TextStyle(
               fontSize: 11.5,
               height: 1.5,
@@ -136,7 +142,10 @@ class _EnvCheckPageState extends ConsumerState<EnvCheckPage> {
           ),
           const Spacer(),
           Text(
-            '命中 ${list.where((EnvCheckItem e) => e.hit).length} / ${list.length}',
+            l10n(context).security_env_hit_count(
+              list.where((EnvCheckItem e) => e.hit).length,
+              list.length,
+            ),
             style: TextStyle(fontSize: 11, color: DsColors.textTertiary),
           ),
         ],
@@ -164,7 +173,9 @@ class _EnvCheckPageState extends ConsumerState<EnvCheckPage> {
               ? null
               : Text(e.detail, style: const TextStyle(fontSize: 11)),
           trailing: Text(
-            e.hit ? '命中' : '未命中',
+            e.hit
+                ? l10n(context).security_env_hit
+                : l10n(context).security_env_miss,
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w600,
@@ -187,6 +198,7 @@ class _SummaryCard extends StatelessWidget {
     final EnvCheckReport? r = report;
     final bool suspicious = r != null && r.available && r.rootSuspected;
     final bool unknown = r == null || !r.available;
+    final AppLocalizations loc = l10n(context);
     return Card(
       color: suspicious
           ? DsColors.dangerSoft
@@ -218,12 +230,12 @@ class _SummaryCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     running
-                        ? '正在检测设备环境…'
+                        ? loc.security_env_checking
                         : suspicious
-                        ? '发现 ${r.hitCount} 项 root/风险特征'
+                        ? loc.security_env_summary_suspicious(r.hitCount)
                         : unknown
-                        ? '暂时无法确认设备环境'
-                        : '未发现 root 迹象',
+                        ? loc.security_env_summary_unknown
+                        : loc.security_env_summary_clean,
                     style: const TextStyle(
                       fontSize: 15.5,
                       fontWeight: FontWeight.w800,
@@ -235,13 +247,14 @@ class _SummaryCard extends StatelessWidget {
             const SizedBox(height: DsSpace.sm),
             Text(
               suspicious
-                  ? '下列特征常见于已 root / 刷机 / 调试环境的设备。Root 会降低本机防护效果'
-                      '（如离线猜解、键盘记录、解锁后内存抓取），请确认设备来源可信。'
+                  ? loc.security_env_summary_suspicious_detail
                   : unknown
-                  ? '检测未能执行（${
-                      r != null && r.error.isNotEmpty ? r.error : '通道不可用'
-                    }）；不代表设备安全。'
-                  : '本次检测未发现常见 root 特征。检测结果仅供参考，不保证 100% 准确，可能漏报。',
+                  ? loc.security_env_summary_error_detail(
+                        r != null && r.error.isNotEmpty
+                            ? r.error
+                            : loc.security_env_channel_unavailable,
+                      )
+                  : loc.security_env_summary_clean_detail,
               style: TextStyle(
                 fontSize: 12.5,
                 height: 1.55,
