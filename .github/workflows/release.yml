@@ -55,7 +55,7 @@ jobs:
           echo "secrets 齐全（内容不打印、不落日志）"
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Flutter (stable)
         uses: subosito/flutter-action@v2
@@ -64,7 +64,7 @@ jobs:
           channel: 'stable'
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.x'
 
@@ -108,7 +108,7 @@ jobs:
         run: bash tools/check-release-apk.sh app/build/app/outputs/flutter-apk/app-release.apk
 
       - name: 上传 APK 产物
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ciphershield-release-apk
           path: app/build/app/outputs/flutter-apk/app-release.apk
