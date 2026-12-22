@@ -21,6 +21,7 @@ Current snapshot version: **3.1.0+35** (see [CHANGELOG.md](CHANGELOG.md)).
 - [Architecture](#architecture)
 - [Privacy commitments](#privacy-commitments)
 - [Security boundaries (honest notes)](#security-boundaries-honest-notes)
+- [Data safety and disclaimer (read first)](#data-safety-and-disclaimer-read-first)
 - [Building](#building)
 - [Documentation](#documentation)
 - [License](#license)
@@ -164,6 +165,40 @@ features:
    Argon2id parameters and the password entropy together.
 
 The full threat model (in scope / out of scope) is in [SECURITY.md](SECURITY.md).
+
+---
+
+## Data safety and disclaimer (read first)
+
+> **This app is not responsible for your data itself.** Confidentiality,
+> integrity, availability and recoverability are your own responsibility;
+> always back up your encrypted files (`.cbbx`) *and* your recovery key —
+> both are required.
+
+Full terms: [docs/22-数据丢失风险与免责声明.md](docs/22-数据丢失风险与免责声明.md)
+(risk panorama · unrecoverable scenarios · data-loss cases · disclaimer ·
+backup requirements). Key points:
+
+- **Local-only, no backdoor, no key escrow**: the developer never touches,
+  reads, or recovers your data. Forgetting the master password *and* losing
+  the recovery key means the data is permanently unreadable — by anyone,
+  including the developer.
+- **Irreversible destruction mechanisms are built in**: delete password,
+  fail-policy "lock and destroy", tamper/rollback self-destruction, permanent
+  deletion, recycle-bin expiry (30 days by default) — all permanent.
+- **Hardware-bound master key (vault v2)**: after a device change, reinstall,
+  or data wipe the master password stops working; the recovery key (shown
+  only once at creation, stored nowhere) is the only way back.
+- **Your own backups are the only lifeline**: export `.cbbx` regularly
+  (3-2-1 rule: 3 copies, 2 media, 1 off-site), keep the recovery key offline
+  and separate from backups, and re-back up after upgrades.
+- **Security boundary**: no protection against root / Frida / IME sniffing /
+  screenshots at runtime; "permanent deletion" does not promise physical
+  unrecoverability on flash storage; backups can be attacked offline —
+  strength comes from a strong master password (≥12 characters).
+
+**Using this app means you have read and accepted the full risk disclosure
+and disclaimer.**
 
 ---
 
