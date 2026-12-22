@@ -1,0 +1,103 @@
+{
+  "@@locale": "zh",
+  "folder_create": "新建文件夹",
+  "@folder_create": {
+    "description": "文件 Tab 顶部命令条的「新建文件夹」入口按钮（create_new_folder 图标，位于「排序」与「多选」之间），同时是点击后弹出的新建文件夹对话框的标题——同一文案两处共用一个 key。语气为按钮/标题动作。英文 'New folder'。"
+  },
+  "folder_name_hint": "输入文件夹名称",
+  "@folder_name_hint": {
+    "description": "新建文件夹与重命名文件夹两个文本输入弹窗（showTextPromptDialog）的输入提示 hint，位于对话框标题下方。语气为中性提示。与相簿的 album_name_hint（相簿名称）为不同语境，不复用。英文 'Folder name'。"
+  },
+  "folder_create_failed": "新建文件夹失败：{error}",
+  "@folder_create_failed": {
+    "description": "新建文件夹时数据层抛错后的 SnackBar（文件 Tab 顶部命令条点「新建文件夹」→ 输入名称 → 创建失败）。error 为异常文本，原样拼在冒号后。语气为错误提示。英文 'Failed to create folder: {error}'。"
+  },
+  "folder_rename_title": "重命名文件夹",
+  "@folder_rename_title": {
+    "description": "文件夹卡长按菜单点「重命名」后弹出的重命名对话框标题（输入框内预填当前文件夹名，确认按钮复用 common_save「保存」）。语气为标题。与相簿的 album_rename_title（重命名相簿）同句式不同对象。英文 'Rename folder'。"
+  },
+  "folder_rename_failed": "重命名失败：{error}",
+  "@folder_rename_failed": {
+    "description": "重命名文件夹时数据层抛错后的 SnackBar（长按菜单 → 重命名 → 保存失败）。error 为异常文本。语气为错误提示。与新建/删除失败的 SnackBar 句式保持一致（动词 + 失败：{error}）。英文 'Failed to rename: {error}'。"
+  },
+  "folder_delete_title": "删除文件夹",
+  "@folder_delete_title": {
+    "description": "文件夹卡长按菜单的「删除文件夹」菜单项（danger 红色），以及非空文件夹删除确认 AlertDialog 的标题——同一文案两处共用一个 key。语气为危险操作。与相簿的 album_delete（删除相簿）同句式不同对象。英文 'Delete folder'。"
+  },
+  "folder_delete_message": "文件夹「{name}」内有 {files, plural, =0{{subfolders, plural, =0{} other{{subfolders} 个子文件夹}}} other{{files} 个文件{subfolders, plural, =0{} other{、{subfolders} 个子文件夹}}}}，删除后其中的文件将移入回收站，可随时恢复。",
+  "@folder_delete_message": {
+    "description": "非空文件夹删除确认 AlertDialog 的正文（标题为 folder_delete_title，下方按钮为 common_cancel 与 folder_delete_confirm）。name=文件夹名；files=直接文件数、subfolders=直接子文件夹数，用 ICU plural 嵌套还原原代码的条件拼接（files=0 时只显示子文件夹段、subfolders=0 时只显示文件段、两者都非空用「、」连接），代码里不再手拼 counts。语气为警告 + 安全语义说明（条目进回收站可恢复），与回收站/查重文案的「移入回收站，可随时恢复」口径一致。英文 'Folder \"{name}\" contains …, and its files will be moved to the trash so you can restore them at any time.'。"
+  },
+  "folder_delete_confirm": "删除",
+  "@folder_delete_confirm": {
+    "description": "非空文件夹删除确认 AlertDialog 右侧的 danger 确认按钮（红色加粗文字，左侧为 common_cancel「取消」）。主 arb 无通用「删除」按钮 key，故新建。语气为危险确认。英文 'Delete'。"
+  },
+  "folder_deleted_snack": "已删除文件夹「{name}」",
+  "@folder_deleted_snack": {
+    "description": "删除文件夹成功后的 SnackBar（长按菜单 → 删除文件夹 → 确认后）。name=被删文件夹名。语气为完成。与 album_created_snack 等「已…「名字」」句式一致。英文 'Deleted folder \"{name}\"'。"
+  },
+  "folder_delete_failed": "删除文件夹失败：{error}",
+  "@folder_delete_failed": {
+    "description": "删除文件夹时数据层抛错后的 SnackBar。error 为异常文本。语气为错误提示，句式与 folder_create_failed / folder_rename_failed 保持一致。英文 'Failed to delete folder: {error}'。"
+  },
+  "folder_move_to": "移动到文件夹",
+  "@folder_move_to": {
+    "description": "移动目标选择的统一文案，三处共用一个 key：① 文件夹卡长按菜单的「移动到文件夹」项；② 文件夹选择弹层（folderPicker）顶部标题；③ 文件 Tab 底部批量条的「移动到文件夹」操作按钮。语气为按钮/标题动作。英文 'Move to folder'。"
+  },
+  "folder_pick_parent_hint": "选择新的上级目录",
+  "@folder_pick_parent_hint": {
+    "description": "folderPicker 弹层顶部标题右侧的说明小字：移动文件夹（改父级）时显示「选择新的上级目录」，移动条目时改显已选数量（复用 home_count_items）。语气为中性指引。英文 'Choose a new parent folder'。"
+  },
+  "folder_root": "根目录",
+  "@folder_root": {
+    "description": "folderPicker 弹层列表的第一项（home 图标，点按即移到根），以及移动成功 SnackBar 里目标为根时的显示名（folder_default_name 的对位）。语气为名词。与面包屑的 folder_crumb_root「根」为不同语境的两个文案，分别保留。英文 'Root'。"
+  },
+  "folder_default_name": "文件夹",
+  "@folder_default_name": {
+    "description": "移动成功 SnackBar 的目标显示名兜底：目标 id 在 folders 中查不到时显示「文件夹」（正常路径显示文件夹实际名或「根目录」）。语气为名词兜底。英文 'Folder'。"
+  },
+  "folder_moved_snack": "已移动到「{name}」",
+  "@folder_moved_snack": {
+    "description": "移动条目或移动文件夹成功后的 SnackBar（folderPicker 点选目标后，弹层已关闭，用外层 context 弹出）。name=目标显示名（文件夹名 / 「根目录」/「文件夹」兜底）。语气为完成。与 album_moved_into_snack（已移入「{name}」）句式一致但措辞不同（此处为「移动到」）。英文 'Moved to \"{name}\"'。"
+  },
+  "folder_move_failed": "移动失败：{error}",
+  "@folder_move_failed": {
+    "description": "移动条目/文件夹到目标失败时的 SnackBar（folderPicker 点选后数据层抛错，如目标不存在、防成环校验失败）。error 为异常文本。语气为错误提示。英文 'Move failed: {error}'。"
+  },
+  "folder_created_snack": "已创建文件夹「{name}」",
+  "@folder_created_snack": {
+    "description": "文件 Tab 顶部命令条「新建文件夹」创建成功后的 SnackBar（home_shell._createFolder）。name=新文件夹名。语气为完成。与 album_created_snack（已创建相簿「{name}」）同句式不同对象。英文 'Created folder \"{name}\"'。"
+  },
+  "folder_empty_title": "此文件夹为空",
+  "@folder_empty_title": {
+    "description": "进入某子文件夹后该目录无文件也无子文件夹时的空态标题（DsEmptyState，folder_open 图标，下方按钮为「导入文件」）。根目录空态用 home_empty_files_title「还没有文件」，两者分支显示、互不替代。语气为中性陈述。英文 'This folder is empty'。"
+  },
+  "folder_empty_message": "可以把文件移动到这里，导入的文件也会落在当前文件夹。",
+  "@folder_empty_message": {
+    "description": "子文件夹空态（folder_empty_title）下方的说明文字，解释 M8 的两条入夹路径：手动多选移动、在本文件夹内直接导入。语气为引导。英文 'Move files here, or imported files will land in this folder.'。"
+  },
+  "folder_no_files": "此文件夹还没有文件",
+  "@folder_no_files": {
+    "description": "子文件夹内有子文件夹但没有文件时，列表底部的灰色小字提示（13px textSecondary，位于文件夹卡片区下方、导入按钮上方）。根目录同位置显示 home_empty_files_title「还没有文件」（三元分支）。语气为中性陈述。英文 'This folder has no files yet'。"
+  },
+  "folder_crumb_root": "根",
+  "@folder_crumb_root": {
+    "description": "文件 Tab 面包屑导航的第一段文字（点按回退到根），以及文件夹名解析失败时的兜底显示；当前级加粗。分隔符「›」为符号不翻译。与 folderPicker 的 folder_root「根目录」为不同位置的两个文案（面包屑更短）。英文 'Root'。"
+  },
+  "folder_card_counts": "{files,plural, other{{files} 个文件}{subfolders, plural, =0{} other{ · {subfolders} 个子文件夹}}}",
+  "@folder_card_counts": {
+    "description": "文件夹卡（DsListTile subtitle，文件名下方）的内容计数：恒显示文件数，子文件夹数大于 0 时追加「 · N 个子文件夹」。ICU plural 还原原三元拼接，中文侧 files 用 other（0 也显示「0 个文件」）、subfolders 用 =0 分支（0 时不显示后段）。测试断言「1 个文件」须逐字保留。英文 '{files} file(s) · {n} subfolder(s)'。"
+  },
+  "folder_unnamed": "未命名文件夹",
+  "@folder_unnamed": {
+    "description": "数据层，gL10n 模式（library_controller.createFolder，无 context，接线用 gL10n?.folder_unnamed ?? '未命名文件夹'）：新建文件夹时名称去空白后为空的兜底名。与 data_album_unnamed「未命名相簿」同句式不同对象，兜底中文须与 arb 值逐字一致。英文 'Untitled folder'。"
+  },
+  "folder_err_not_found": "目标文件夹不存在：{id}",
+  "@folder_err_not_found": {
+    "description": "数据层，gL10n 模式（library_controller 的 createFolder / moveEntriesToFolder / moveFolder 三处 StateError，无 context，接线用 gL10n?.folder_err_not_found(id) ?? '目标文件夹不存在：$id'）：目标 id 在 folders 中不存在时抛出，会经 UI 层「操作失败：{error}」包装展示给用户。id=目标文件夹 id（运行时值，不翻译）。语气为错误提示。英文 'Target folder does not exist: {id}'。"
+  },
+  "folder_err_cycle": "不能把文件夹移动到自身或它的子文件夹",
+  "@folder_err_cycle": {
+    "description": "数据层，gL10n 模式（library_controller.moveFolder 的 StateError，无 context，接线用 gL10n?.folder_err_cycle ?? '不能把文件夹移动到自身或它的子文件夹'）：防成环校验失败（目标父级在自身子树内）时抛出，会经 UI 层「操作失败：{error}」展示。语气为错误提示。英文 'Cannot move a folder into itself or its subfolders'。"
+  }
+}

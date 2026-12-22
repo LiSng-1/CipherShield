@@ -36,12 +36,16 @@ class LibraryState {
     required this.loaded,
     this.entries = const <Entry>[],
     this.albums = const <Album>[],
+    this.folders = const <Folder>[],
     this.loadFailed = false,
     this.error,
   });
   final bool loaded;
   final List<Entry> entries;
   final List<Album> albums;
+
+  /// M8 虚拟文件夹（旧索引缺失时为空数组；仅作用于 `EntryKind.file`）。
+  final List<Folder> folders;
 
   /// `index.enc` 读取/解密/解析失败。为 true 时 [loaded] 也为 false：
   /// 磁盘上的原索引保持原样，且控制器拒绝任何索引写回，等待用户恢复/重试。
@@ -255,6 +259,7 @@ class LibraryController extends Notifier<LibraryState> {
         loaded: true,
         entries: idx.entries,
         albums: idx.albums,
+        folders: idx.folders,
       );
     } catch (e) {
       return _loadFailureState(e);
@@ -280,6 +285,7 @@ class LibraryController extends Notifier<LibraryState> {
         loaded: true,
         entries: idx.entries,
         albums: idx.albums,
+        folders: idx.folders,
       );
     } catch (e) {
       return _loadFailureState(e);
@@ -317,7 +323,11 @@ class LibraryController extends Notifier<LibraryState> {
     final Uint8List plain = Uint8List.fromList(
       utf8.encode(
         jsonEncode(
-          VaultIndex(entries: next.entries, albums: next.albums).toJson(),
+          VaultIndex(
+            entries: next.entries,
+            albums: next.albums,
+            folders: next.folders,
+          ).toJson(),
         ),
       ),
     );
@@ -391,15 +401,21 @@ class LibraryController extends Notifier<LibraryState> {
       loaded: true,
       entries: entries,
       albums: state.albums,
+      folders: state.folders,
     );
     await _commit(next);
   }
 
-  Future<void> _updateAll(List<Entry> entries, List<Album> albums) async {
+  Future<void> _updateAll(
+    List<Entry> entries,
+    List<Album> albums, {
+    List<Folder>? folders,
+  }) async {
     final LibraryState next = LibraryState(
       loaded: true,
       entries: entries,
       albums: albums,
+      folders: folders ?? state.folders,
     );
     await _commit(next);
   }
@@ -514,6 +530,7 @@ class LibraryController extends Notifier<LibraryState> {
       loaded: true,
       entries: remaining,
       albums: albums,
+      folders: state.folders,
     );
     // 1) 先持久化新索引；失败直接抛错，目标对象/缩略图一个都不动。
     await _persist(next);
@@ -735,6 +752,207 @@ class LibraryController extends Notifier<LibraryState> {
   /// 输入新名即建册并移入（D4）。
   Future<Album> moveEntriesToNewAlbum(String name, List<String> entryIds) =>
       createAlbum(name, addEntryIds: entryIds);
+
+  // ------------------------- M8 文件页虚拟文件夹（仅 EntryKind.file） -------------------------
+  // 索引新增 `folders` 数组 {id, name, parentId, createdAt}（树形单归属）；
+  // `Entry.folderId == ''` 表示根。图片/视频不参与文件夹组织，始终在根。
+
+  static String _newFolderId() {
+    final String ts = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+    final String rnd = Random.secure()
+        .nextInt(0x10000)
+        .toRadixString(16)
+        .padLeft(4, '0');
+    return 'fld-$ts-$rnd';
+  }
+
+  /// 当前全部文件夹（创建顺序）。
+  List<Folder> get folders => List<Folder>.unmodifiable(state.folders);
+
+  Folder? folderById(String id) {
+    for (final Folder f in state.folders) {
+      if (f.id == id) return f;
+    }
+    return null;
+  }
+
+  /// 条目实际归属的文件夹 id：`folderId` 指向的文件夹已被删除时回退根，
+  /// 保证条目在任何情况下都能在某个目录里被看到（不“失踪”）。
+  String resolveFolderId(Entry e) {
+    final String fid = e.folderId;
+    if (fid.isEmpty) return '';
+    return folderById(fid) == null ? '' : fid;
+  }
+
+  /// 指定文件夹（`''` = 根）下的活动 file 条目；回收站条目不列出。
+  List<Entry> entriesOfFolder(String folderId) => state.active
+      .where(
+        (Entry e) =>
+            e.kind == EntryKind.file && resolveFolderId(e) == folderId,
+      )
+      .toList();
+
+  /// 直接子文件夹（按名称升序）。
+  List<Folder> childFolders(String parentId) {
+    final List<Folder> list = state.folders
+        .where((Folder f) => f.parentId == parentId)
+        .toList();
+    list.sort(
+      (Folder a, Folder b) =>
+          a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+    );
+    return list;
+  }
+
+  /// 面包屑路径：根 → … → 目标文件夹（不含根占位，目标为 `''` 时为空列表）。
+  List<Folder> folderPath(String folderId) {
+    final List<Folder> path = <Folder>[];
+    String cursor = folderId;
+    // 环保护：正常数据不会有环，最多走 folders.length + 1 步。
+    final int maxDepth = state.folders.length + 1;
+    while (cursor.isNotEmpty && path.length <= maxDepth) {
+      final Folder? f = folderById(cursor);
+      if (f == null) break;
+      path.insert(0, f);
+      cursor = f.parentId;
+    }
+    return path;
+  }
+
+  /// 子树（含自身）内全部文件夹 id。
+  Set<String> subtreeFolderIds(String id) {
+    final Set<String> ids = <String>{id};
+    bool changed = true;
+    while (changed) {
+      changed = false;
+      for (final Folder f in state.folders) {
+        if (ids.contains(f.parentId) && ids.add(f.id)) changed = true;
+      }
+    }
+    return ids;
+  }
+
+  /// 新建文件夹（`parentId == ''` = 根级）；返回新文件夹。
+  Future<Folder> createFolder(String name, {String parentId = ''}) async {
+    final String clean = name.trim().isEmpty
+        ? (gL10n?.folder_unnamed ?? '未命名文件夹')
+        : name.trim();
+    if (parentId.isNotEmpty && folderById(parentId) == null) {
+      throw StateError(
+        gL10n?.folder_err_not_found(parentId) ?? '目标文件夹不存在：$parentId',
+      );
+    }
+    final Folder folder = Folder(
+      id: _newFolderId(),
+      name: clean,
+      parentId: parentId,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _updateAll(
+      state.entries,
+      state.albums,
+      folders: <Folder>[...state.folders, folder],
+    );
+    return folder;
+  }
+
+  /// 重命名文件夹（id 与父子关系不变，条目绑定不断链）。
+  Future<void> renameFolder(String id, String name) async {
+    final String clean = name.trim();
+    if (clean.isEmpty || folderById(id) == null) return;
+    await _updateAll(
+      state.entries,
+      state.albums,
+      folders: state.folders.map((Folder f) {
+        if (f.id == id) f.name = clean;
+        return f;
+      }).toList(),
+    );
+  }
+
+  /// 删除文件夹：整个子树移除；其中**未回收**的条目一并移入回收站
+  /// （与 [moveToRecycle] 相同的软删除语义：只写 `recycledAt`，对象不销毁，
+  /// 可在回收站恢复）。已在回收站的条目保持原状；恢复时其 folderId 指向的
+  /// 文件夹已不存在，由 [resolveFolderId] 回退到根目录。
+  Future<void> deleteFolder(String id) async {
+    if (folderById(id) == null) return;
+    final Set<String> subtree = subtreeFolderIds(id);
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final List<Entry> entries = state.entries.map((Entry e) {
+      if (!e.recycled && subtree.contains(e.folderId)) e.recycledAt = now;
+      return e;
+    }).toList();
+    final List<Folder> folders = state.folders
+        .where((Folder f) => !subtree.contains(f.id))
+        .toList();
+    await _updateAll(entries, state.albums, folders: folders);
+  }
+
+  /// 把条目移入文件夹（多选批量）。仅 `EntryKind.file` 归属文件夹；
+  /// 图片/视频不受影响（保持根目录）。
+  Future<void> moveEntriesToFolder(List<String> ids, String folderId) async {
+    final Set<String> set = ids.toSet();
+    if (set.isEmpty) return;
+    if (folderId.isNotEmpty && folderById(folderId) == null) {
+      throw StateError(
+        gL10n?.folder_err_not_found(folderId) ?? '目标文件夹不存在：$folderId',
+      );
+    }
+    await _update(
+      state.entries.map((Entry e) {
+        if (set.contains(e.id)) {
+          e.folderId = e.kind == EntryKind.file ? folderId : '';
+        }
+        return e;
+      }).toList(),
+    );
+  }
+
+  Future<void> moveEntryToFolder(String id, String folderId) =>
+      moveEntriesToFolder(<String>[id], folderId);
+
+  /// 移动文件夹（改父级）。禁止移入自身或自己的子树（防成环）；
+  /// 目标父级必须已存在。目标与当前父级相同则无操作。
+  Future<void> moveFolder(String id, String newParentId) async {
+    final Folder? folder = folderById(id);
+    if (folder == null) return;
+    if (newParentId == folder.parentId) return;
+    if (newParentId.isNotEmpty) {
+      if (folderById(newParentId) == null) {
+        throw StateError(
+          gL10n?.folder_err_not_found(newParentId) ??
+              '目标文件夹不存在：$newParentId',
+        );
+      }
+      if (subtreeFolderIds(id).contains(newParentId)) {
+        throw StateError(
+          gL10n?.folder_err_cycle ?? '不能把文件夹移动到自身或它的子文件夹',
+        );
+      }
+    }
+    await _updateAll(
+      state.entries,
+      state.albums,
+      folders: state.folders.map((Folder f) {
+        if (f.id == id) f.parentId = newParentId;
+        return f;
+      }).toList(),
+    );
+  }
+
+  /// 导入默认目标：把本次导入的 file 条目标落到 [folderId]（图片/视频不
+  /// 受影响，始终根目录）。在 `addImported` **之前**调用，随导入一并加密
+  /// 落盘，不单独写索引；[folderId] 为空/不存在或条目已在子文件夹时无操作。
+  Future<void> setFolderOfImports(
+    List<Entry> imported,
+    String folderId,
+  ) async {
+    if (folderId.isEmpty || imported.isEmpty) return;
+    if (folderById(folderId) == null) return;
+    for (final Entry e in imported) {
+      if (e.kind == EntryKind.file && e.folderId.isEmpty) e.folderId = folderId;
+    }
+  }
 
   Future<void> setPhashBatch(Map<String, String> hashes) async {
     if (hashes.isEmpty) return;

@@ -1,0 +1,103 @@
+{
+  "@@locale": "en",
+  "folder_create": "New folder",
+  "@folder_create": {
+    "description": "Entry button in the Files tab command row (create_new_folder icon, between Sort and Select), and also the title of the create-folder dialog it opens — the same copy shares one key. Button/title tone. Chinese: 新建文件夹."
+  },
+  "folder_name_hint": "Folder name",
+  "@folder_name_hint": {
+    "description": "Input hint inside the create-folder and rename-folder text prompt dialogs (showTextPromptDialog), below the dialog title. Neutral hint tone. Distinct from album_name_hint (album context), not reused. Chinese: 输入文件夹名称."
+  },
+  "folder_create_failed": "Failed to create folder: {error}",
+  "@folder_create_failed": {
+    "description": "SnackBar shown when the data layer throws while creating a folder (Files tab → New folder → confirm). error is the raw exception text appended after the colon. Error tone. Chinese: 新建文件夹失败：{error}."
+  },
+  "folder_rename_title": "Rename folder",
+  "@folder_rename_title": {
+    "description": "Title of the rename dialog opened from the folder card long-press menu (input prefilled with the current folder name; confirm button reuses common_save). Title tone. Parallel to album_rename_title but for folders. Chinese: 重命名文件夹."
+  },
+  "folder_rename_failed": "Failed to rename: {error}",
+  "@folder_rename_failed": {
+    "description": "SnackBar shown when renaming a folder fails (long-press menu → Rename → Save). error is the exception text. Error tone; keep the same verb-failed pattern as create/delete failures. Chinese: 重命名失败：{error}."
+  },
+  "folder_delete_title": "Delete folder",
+  "@folder_delete_title": {
+    "description": "The danger Delete-folder item in the folder card long-press menu AND the title of the non-empty-folder delete confirmation AlertDialog — one key for both. Dangerous-action tone. Parallel to album_delete. Chinese: 删除文件夹."
+  },
+  "folder_delete_message": "Folder \"{name}\" contains {files, plural, =0{{subfolders, plural, =0{} other{{subfolders} subfolders}}} =1{{files} file{subfolders, plural, =0{} other{, and {subfolders} {subfolders, plural, =1{subfolder} other{subfolders}}}}} other{{files} files{subfolders, plural, =0{} other{, and {subfolders} {subfolders, plural, =1{subfolder} other{subfolders}}}}}}, and its files will be moved to the trash so you can restore them at any time.",
+  "@folder_delete_message": {
+    "description": "Body of the non-empty-folder delete confirmation AlertDialog (title folder_delete_title; buttons common_cancel and folder_delete_confirm). name=folder name; files=direct file count, subfolders=direct subfolder count. Nested ICU plural reproduces the original conditional join (files=0 shows only the subfolder part, subfolders=0 only the file part, both non-zero joined with a separator) so the app no longer string-concats counts. Warning + safety tone (entries go to the trash and are restorable), matching the trash/dedup wording. Chinese: 文件夹「{name}」内有 …，删除后其中的文件将移入回收站，可随时恢复。"
+  },
+  "folder_delete_confirm": "Delete",
+  "@folder_delete_confirm": {
+    "description": "Danger confirm button (red, bold) on the right side of the non-empty-folder delete confirmation AlertDialog; common_cancel sits to its left. The main arb has no generic Delete button key, so this one is new. Dangerous-confirm tone. Chinese: 删除."
+  },
+  "folder_deleted_snack": "Deleted folder \"{name}\"",
+  "@folder_deleted_snack": {
+    "description": "SnackBar after a folder is deleted successfully (long-press menu → Delete folder → confirm). name=deleted folder name. Completion tone; follows the same Created/Deleted-folder pattern as album_created_snack. Chinese: 已删除文件夹「{name}」."
+  },
+  "folder_delete_failed": "Failed to delete folder: {error}",
+  "@folder_delete_failed": {
+    "description": "SnackBar shown when deleting a folder throws. error is the exception text. Error tone; sentence pattern matches folder_create_failed / folder_rename_failed. Chinese: 删除文件夹失败：{error}."
+  },
+  "folder_move_to": "Move to folder",
+  "@folder_move_to": {
+    "description": "Shared copy for moving items, used in three places with one key: (1) the Move-to-folder item in the folder card long-press menu, (2) the folderPicker sheet's top title, (3) the Move-to-folder action button in the Files tab bottom batch bar. Button/title action tone. Chinese: 移动到文件夹."
+  },
+  "folder_pick_parent_hint": "Choose a new parent folder",
+  "@folder_pick_parent_hint": {
+    "description": "Small hint text to the right of the folderPicker sheet title: shown when moving a folder (changing its parent); when moving entries instead it shows the selected count via home_count_items. Neutral guidance tone. Chinese: 选择新的上级目录."
+  },
+  "folder_root": "Root",
+  "@folder_root": {
+    "description": "First row of the folderPicker list (home icon; tapping moves the selection to the root), and the display name of the root target in the move-success SnackBar. Noun tone. Distinct from the breadcrumb label folder_crumb_root (shorter 根), which is a different location. Chinese: 根目录."
+  },
+  "folder_default_name": "Folder",
+  "@folder_default_name": {
+    "description": "Fallback display name in the move-success SnackBar when the target id is not found among folders (normal paths show the folder's real name or folder_root). Fallback noun tone. Chinese: 文件夹."
+  },
+  "folder_moved_snack": "Moved to \"{name}\"",
+  "@folder_moved_snack": {
+    "description": "SnackBar after entries or a folder are moved successfully (fired from the outer context after the folderPicker closes). name=target display name (folder name / Root / Folder fallback). Completion tone; parallel to album_moved_into_snack but worded Moved to. Chinese: 已移动到「{name}」."
+  },
+  "folder_move_failed": "Failed to move: {error}",
+  "@folder_move_failed": {
+    "description": "SnackBar shown when moving entries/a folder to the target fails after a folderPicker pick (data-layer error such as target missing or cycle check). error is the exception text. Error tone. Chinese: 移动失败：{error}."
+  },
+  "folder_created_snack": "Created folder \"{name}\"",
+  "@folder_created_snack": {
+    "description": "SnackBar after a folder is created from the Files tab command row's New folder button (home_shell._createFolder). name=new folder name. Completion tone; parallel to album_created_snack. Chinese: 已创建文件夹「{name}」."
+  },
+  "folder_empty_title": "This folder is empty",
+  "@folder_empty_title": {
+    "description": "Empty-state title (DsEmptyState, folder_open icon) when an opened subfolder has neither files nor subfolders; the action button below is Import files. The root empty state uses home_empty_files_title instead — the two branches never replace each other. Neutral statement tone. Chinese: 此文件夹为空."
+  },
+  "folder_empty_message": "Move files here, or imported files will land in this folder.",
+  "@folder_empty_message": {
+    "description": "Explanatory line under folder_empty_title describing the two M8 ways files enter a folder: manual multi-select move, or importing while inside this folder. Guidance tone. Chinese: 可以把文件移动到这里，导入的文件也会落在当前文件夹。"
+  },
+  "folder_no_files": "This folder has no files yet",
+  "@folder_no_files": {
+    "description": "Gray small text (13px, textSecondary) at the bottom of the list when the current subfolder has subfolders but no files, shown between the folder card section and the import button. The root shows home_empty_files_title in the ternary branch at the same spot. Neutral statement tone. Chinese: 此文件夹还没有文件."
+  },
+  "folder_crumb_root": "Root",
+  "@folder_crumb_root": {
+    "description": "First segment of the Files tab breadcrumb (tap to jump back to root; bold when current), also the fallback label when a folder name cannot be resolved. The '›' separator is a symbol and is not translated. Different from folder_root (folderPicker) — the breadcrumb keeps the shorter copy. Chinese: 根."
+  },
+  "folder_card_counts": "{files, plural, =1{{files} file} other{{files} files}}{subfolders, plural, =0{} =1{ · 1 subfolder} other{ · {subfolders} subfolders}}",
+  "@folder_card_counts": {
+    "description": "Folder card content count (DsListTile subtitle under the folder name): always shows the file count, and appends ' · N subfolders' when subfolder count > 0. Nested ICU plural reproduces the original ternary concat; Chinese uses other for files (0 still renders \"0 个文件\") and a =0 branch for subfolders (omitted when 0). The test asserts exactly \"1 个文件\" in Chinese, so keep it verbatim. Chinese: {files,plural, other{{files} 个文件}{subfolders, plural, =0{} other{ · {subfolders} 个子文件夹}}}."
+  },
+  "folder_unnamed": "Untitled folder",
+  "@folder_unnamed": {
+    "description": "Data layer, gL10n pattern (library_controller.createFolder, no context; wire as gL10n?.folder_unnamed ?? '未命名文件夹'): fallback name when the entered folder name trims to empty. Parallel to data_album_unnamed; the Chinese fallback string must match the arb value verbatim. Chinese: 未命名文件夹."
+  },
+  "folder_err_not_found": "Target folder does not exist: {id}",
+  "@folder_err_not_found": {
+    "description": "Data layer, gL10n pattern (StateError thrown in createFolder / moveEntriesToFolder / moveFolder in library_controller, no context; wire as gL10n?.folder_err_not_found(id) ?? '目标文件夹不存在：$id'): raised when the target id is absent from folders; surfaced to users through the UI's 'Operation failed: {error}' wrapper. id is the runtime folder id (not translated). Error tone. Chinese: 目标文件夹不存在：{id}."
+  },
+  "folder_err_cycle": "Cannot move a folder into itself or its subfolders",
+  "@folder_err_cycle": {
+    "description": "Data layer, gL10n pattern (StateError in library_controller.moveFolder, no context; wire as gL10n?.folder_err_cycle ?? '不能把文件夹移动到自身或它的子文件夹'): anti-cycle validation failure when the new parent lies inside the folder's own subtree; surfaced via the UI's 'Operation failed: {error}' wrapper. Error tone. Chinese: 不能把文件夹移动到自身或它的子文件夹."
+  }
+}

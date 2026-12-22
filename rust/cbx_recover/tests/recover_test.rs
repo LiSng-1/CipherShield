@@ -80,7 +80,7 @@ fn make_fixture(hardware_bound: bool) -> Fixture {
                 "takenAt": 1700000000123i64, "importedAt": 1700000000456i64,
                 "favorite": true, "note": "旧库照片", "albumIds": ["alb1"],
                 "objSalt": "00", "width": 1920, "height": 1080,
-                "thumbRef": null, "recycledAt": null
+                "thumbRef": null, "recycledAt": null, "folderId": ""
             },
             {
                 "id": "id-clip", "kind": "video", "fileName": "clip.mp4",
@@ -88,31 +88,35 @@ fn make_fixture(hardware_bound: bool) -> Fixture {
                 "takenAt": 1700000001000i64, "importedAt": 1700000002000i64,
                 "favorite": false, "note": "", "albumIds": [],
                 "objSalt": "00", "width": 1280, "height": 720, "durationMs": 3000,
-                "thumbRef": null, "recycledAt": 1700000003000i64
+                "thumbRef": null, "recycledAt": 1700000003000i64, "folderId": ""
             },
             {
                 "id": "id-doc", "kind": "file", "fileName": "a/b:c?.txt",
                 "plainSize": doc.len(), "plainSha256": m_doc.plain_sha256,
                 "takenAt": 0i64, "importedAt": 0i64, "favorite": false,
                 "note": "", "albumIds": [], "objSalt": "00",
-                "thumbRef": null, "recycledAt": null
+                "thumbRef": null, "recycledAt": null, "folderId": "fld-work"
             },
             {
                 "id": "id-doc-dup", "kind": "file", "fileName": "a_b_c_.txt",
                 "plainSize": doc.len(), "plainSha256": m_doc.plain_sha256,
                 "takenAt": 0i64, "importedAt": 0i64, "favorite": false,
                 "note": "", "albumIds": [], "objSalt": "00",
-                "thumbRef": null, "recycledAt": null
+                "thumbRef": null, "recycledAt": null, "folderId": ""
             },
             {
                 "id": "id-missing", "kind": "file", "fileName": "missing.bin",
                 "plainSize": 99, "plainSha256": "00",
                 "takenAt": 0i64, "importedAt": 0i64, "favorite": false,
                 "note": "", "albumIds": [], "objSalt": "00",
-                "thumbRef": null, "recycledAt": null
+                "thumbRef": null, "recycledAt": null, "folderId": ""
             }
         ],
-        "albums": [{"id": "alb1", "name": "测试相簿", "coverId": "id-photo", "order": 0}]
+        "albums": [{"id": "alb1", "name": "测试相簿", "coverId": "id-photo", "order": 0}],
+        // M8 虚拟文件夹（App 新增字段）：恢复工具必须照常解析，未知字段被忽略。
+        "folders": [
+            {"id": "fld-work", "name": "工作文件夹", "parentId": "", "createdAt": 1700000000000i64}
+        ]
     })
     .to_string();
     let index_ct = encrypt_index(&vmk, index.as_bytes()).unwrap();
@@ -359,6 +363,33 @@ fn filename_sanitizer_blocks_traversal_and_windows_reserved_names() {
     let long = format!("{}.jpg", "a".repeat(400));
     assert!(sanitize_file_name(&long, "id").chars().count() <= 180);
     assert!(sanitize_file_name("..", "id").starts_with("未命名_"));
+}
+
+#[test]
+fn m8_index_with_folder_fields_still_parses_and_recovers() {
+    // M8 虚拟文件夹：App 索引新增 folders 数组与条目 folderId（夹具已带）。
+    // 恢复工具不认识这些字段——必须忽略未知键，照常列出并恢复全部文件，
+    // 且索引整体仍走同一套加密打包（decrypt_index），输出结构不变。
+    let fx = make_fixture(false);
+    let pkg = BackupPackage::open(&fx.backup).unwrap();
+    let vmk = pkg.unlock_password(PW).unwrap();
+
+    let listing = pkg.list(&vmk).unwrap();
+    assert_eq!(listing.entries.len(), 5);
+    assert_eq!(listing.albums.len(), 1);
+    // folderId 被忽略：文件仍按 kind 归档，不进任何虚拟目录。
+    assert_eq!(listing.entries[2].file_name, "a/b:c?.txt");
+    assert_eq!(listing.entries[2].kind, "file");
+
+    let out = fx.root.join("recovered_m8_index");
+    let report = pkg
+        .decrypt_to(&vmk, &out, &ExtractOptions::default(), &mut |_| {})
+        .unwrap();
+    assert_eq!(report.recovered, 4);
+    assert_eq!(report.failed, 1);
+    assert_eq!(report.failures[0].id, "id-missing");
+    assert_eq!(fs::read(out.join("文件").join("a_b_c_.txt")).unwrap(), fx.doc);
+    assert_eq!(fs::read(out.join("图片").join("photo.jpg")).unwrap(), fx.photo);
 }
 
 #[test]

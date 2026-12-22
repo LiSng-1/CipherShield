@@ -25,6 +25,8 @@ import '../theme/ds_tokens.dart';
 /// manifest 校验与隔离逻辑由 [importSafTree] 保持不变。
 /// [onImporting] 通知调用方进入/退出导入状态（调用方负责 setState 与 mounted 检查）；
 /// [onResult] 展示导入结果；[onError] 展示失败提示。
+/// [targetFolderId]（M8）：文件页处于某文件夹时的导入默认目标——仅 file 条目
+/// 落入该文件夹，图片/视频不受影响；为空（`''`）时全部落根目录。
 Future<void> importPickedEntries({
   required WidgetRef ref,
   required BuildContext context,
@@ -33,6 +35,7 @@ Future<void> importPickedEntries({
   required void Function(bool importing) onImporting,
   required Future<void> Function(ImportOutcome out) onResult,
   required void Function(Object error) onError,
+  String targetFolderId = '',
 }) async {
   final LibraryController lib = ref.read(libraryProvider.notifier);
   final ImportProgressNotifier progress = ref.read(
@@ -73,6 +76,8 @@ Future<void> importPickedEntries({
       final List<Entry> batch = List<Entry>.of(pendingCommit);
       pendingCommit.clear();
       try {
+        // M8 导入默认目标：file 条目在落盘前打上目标文件夹（随本次提交一并写入）。
+        await lib.setFolderOfImports(batch, targetFolderId);
         await lib.addImported(batch);
         anyCommitted = true;
         lastCommit = DateTime.now();

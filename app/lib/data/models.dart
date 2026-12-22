@@ -29,6 +29,7 @@ class Entry {
     this.phash,
     this.recycledAt,
     this.playbackPositionMs = 0,
+    this.folderId = '',
   }) : albumIds = albumIds ?? <String>[];
 
   String id;
@@ -51,6 +52,10 @@ class Entry {
   String? phash;
   int? recycledAt; // non-null = 在回收站
   int playbackPositionMs; // 视频续播位置（毫秒；0 = 从头）
+
+  /// M8 虚拟文件夹归属（仅 `EntryKind.file` 有意义）：`''` = 根目录。
+  /// 旧索引缺该字段时由 [fromJson] 容错回退为根，新旧索引互相可读。
+  String folderId;
 
   bool get recycled => recycledAt != null;
 
@@ -75,6 +80,7 @@ class Entry {
     'phash': phash,
     'recycledAt': recycledAt,
     'playbackPositionMs': playbackPositionMs,
+    'folderId': folderId,
   };
 
   static Entry fromJson(Map<String, dynamic> j) => Entry(
@@ -100,6 +106,8 @@ class Entry {
     phash: j['phash'] as String?,
     recycledAt: (j['recycledAt'] as num?)?.toInt(),
     playbackPositionMs: (j['playbackPositionMs'] as num?)?.toInt() ?? 0,
+    // 旧索引没有 folderId：容错回退根目录（不得抛错）。
+    folderId: j['folderId'] as String? ?? '',
   );
 }
 
@@ -124,19 +132,56 @@ class Album {
   );
 }
 
+/// M8 虚拟文件夹（索引 `folders` 数组元素，树形单归属）。
+/// `parentId == ''` 表示根级；文件夹仅作用于 `EntryKind.file`。
+class Folder {
+  Folder({
+    required this.id,
+    required this.name,
+    this.parentId = '',
+    this.createdAt = 0,
+  });
+
+  String id;
+  String name;
+  String parentId;
+  int createdAt; // ms since epoch
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'name': name,
+    'parentId': parentId,
+    'createdAt': createdAt,
+  };
+
+  /// 容错解析：任一字段缺失/类型不符都回退默认值，旧解析器读新索引同理
+  /// （未知字段被忽略），往返不丢数据。
+  static Folder fromJson(Map<String, dynamic> j) => Folder(
+    id: j['id'] as String? ?? '',
+    name: j['name'] as String? ?? '',
+    parentId: j['parentId'] as String? ?? '',
+    createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+  );
+}
+
 class VaultIndex {
-  VaultIndex({List<Entry>? entries, List<Album>? albums})
+  VaultIndex({List<Entry>? entries, List<Album>? albums, List<Folder>? folders})
     : entries = entries ?? <Entry>[],
-      albums = albums ?? <Album>[];
+      albums = albums ?? <Album>[],
+      folders = folders ?? <Folder>[];
 
   int schema = 1;
   List<Entry> entries;
   List<Album> albums;
 
+  /// M8 文件夹（旧索引缺失时为空数组）。
+  List<Folder> folders;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
     'schema': schema,
     'entries': entries.map((e) => e.toJson()).toList(),
     'albums': albums.map((a) => a.toJson()).toList(),
+    'folders': folders.map((f) => f.toJson()).toList(),
   };
 
   static VaultIndex fromJson(Map<String, dynamic> j) => VaultIndex(
@@ -145,6 +190,9 @@ class VaultIndex {
         .toList(),
     albums: (j['albums'] as List<dynamic>? ?? <dynamic>[])
         .map((e) => Album.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    folders: (j['folders'] as List<dynamic>? ?? <dynamic>[])
+        .map((e) => Folder.fromJson(e as Map<String, dynamic>))
         .toList(),
   );
 }

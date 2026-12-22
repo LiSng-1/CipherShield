@@ -201,7 +201,28 @@ String exportMimeFor(String fileName) {
   if (n.endsWith('.pdf')) return 'application/pdf';
   if (n.endsWith('.txt')) return 'text/plain';
   if (n.endsWith('.json')) return 'application/json';
+  if (n.endsWith('.svg')) return 'image/svg+xml';
+  if (n.endsWith('.heic')) return 'image/heic';
+  if (n.endsWith('.heif')) return 'image/heif';
   if (n.endsWith('.zip')) return 'application/zip';
+  if (n.endsWith('.tar')) return 'application/x-tar';
+  if (n.endsWith('.gz') || n.endsWith('.tgz')) return 'application/gzip';
+  if (n.endsWith('.epub')) return 'application/epub+zip';
+  if (n.endsWith('.docx')) {
+    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  }
+  if (n.endsWith('.xlsx')) {
+    return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  }
+  if (n.endsWith('.pptx')) {
+    return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  }
+  if (n.endsWith('.mp3')) return 'audio/mpeg';
+  if (n.endsWith('.m4a')) return 'audio/mp4';
+  if (n.endsWith('.ogg')) return 'audio/ogg';
+  if (n.endsWith('.aac')) return 'audio/aac';
+  if (n.endsWith('.flac')) return 'audio/flac';
+  if (n.endsWith('.wav')) return 'audio/wav';
   return 'application/octet-stream';
 }
 

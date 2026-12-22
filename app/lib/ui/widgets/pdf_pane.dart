@@ -15,7 +15,7 @@ import '../theme/ds_tokens.dart';
 ///     PdfPasswordProvider? passwordProvider, bool useProgressiveLoading,
 ///     int? maxSizeToCacheOnMemory, PdfViewerController? controller,
 ///     PdfViewerParams params, int initialPageNumber})` —— 内存数据源，
-///   解密明文不落盘（内置渲染，以保 FLAG_SECURE）；
+///   解密明文不落盘（Q3 决策：内置渲染以保 FLAG_SECURE）；
 /// - `PdfViewerController`：`isReady` / `pageNumber` / `pageCount`，
 ///   实现 `Listenable`，页码角标用 ListenableBuilder 订阅；
 /// - 多页连续滚动 + 捏合缩放是 PdfViewer 默认行为（不设 PdfPaging 即连续布局）。

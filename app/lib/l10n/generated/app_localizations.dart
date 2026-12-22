@@ -1024,7 +1024,7 @@ abstract class AppLocalizations {
   /// **'没有匹配「{query}」的应用'**
   String disguise_search_empty(Object query);
 
-  /// 搜索无结果时的次级引导小字，给出搜索示例。「微信」为示例应用品牌名，英文侧用其国际名 WeChat；tencent 为包名片段保持原样。
+  /// 搜索无结果时的次级引导小字，给出搜索示例。「晨光」为内置形象名示例，app001 为合成包名片段保持原样。
   ///
   /// In zh, this message translates to:
   /// **'试试形象名称或包名的一部分，例如「晨光」或 app001'**
@@ -6899,6 +6899,522 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'确认'**
   String get common_confirm;
+
+  /// 文件 Tab 顶部命令条的「新建文件夹」入口按钮（create_new_folder 图标，位于「排序」与「多选」之间），同时是点击后弹出的新建文件夹对话框的标题——同一文案两处共用一个 key。语气为按钮/标题动作。英文 'New folder'。
+  ///
+  /// In zh, this message translates to:
+  /// **'新建文件夹'**
+  String get folder_create;
+
+  /// 新建文件夹与重命名文件夹两个文本输入弹窗（showTextPromptDialog）的输入提示 hint，位于对话框标题下方。语气为中性提示。与相簿的 album_name_hint（相簿名称）为不同语境，不复用。英文 'Folder name'。
+  ///
+  /// In zh, this message translates to:
+  /// **'输入文件夹名称'**
+  String get folder_name_hint;
+
+  /// 新建文件夹时数据层抛错后的 SnackBar（文件 Tab 顶部命令条点「新建文件夹」→ 输入名称 → 创建失败）。error 为异常文本，原样拼在冒号后。语气为错误提示。英文 'Failed to create folder: {error}'。
+  ///
+  /// In zh, this message translates to:
+  /// **'新建文件夹失败：{error}'**
+  String folder_create_failed(Object error);
+
+  /// 文件夹卡长按菜单点「重命名」后弹出的重命名对话框标题（输入框内预填当前文件夹名，确认按钮复用 common_save「保存」）。语气为标题。与相簿的 album_rename_title（重命名相簿）同句式不同对象。英文 'Rename folder'。
+  ///
+  /// In zh, this message translates to:
+  /// **'重命名文件夹'**
+  String get folder_rename_title;
+
+  /// 重命名文件夹时数据层抛错后的 SnackBar（长按菜单 → 重命名 → 保存失败）。error 为异常文本。语气为错误提示。与新建/删除失败的 SnackBar 句式保持一致（动词 + 失败：{error}）。英文 'Failed to rename: {error}'。
+  ///
+  /// In zh, this message translates to:
+  /// **'重命名失败：{error}'**
+  String folder_rename_failed(Object error);
+
+  /// 文件夹卡长按菜单的「删除文件夹」菜单项（danger 红色），以及非空文件夹删除确认 AlertDialog 的标题——同一文案两处共用一个 key。语气为危险操作。与相簿的 album_delete（删除相簿）同句式不同对象。英文 'Delete folder'。
+  ///
+  /// In zh, this message translates to:
+  /// **'删除文件夹'**
+  String get folder_delete_title;
+
+  /// 非空文件夹删除确认 AlertDialog 的正文（标题为 folder_delete_title，下方按钮为 common_cancel 与 folder_delete_confirm）。name=文件夹名；files=直接文件数、subfolders=直接子文件夹数，用 ICU plural 嵌套还原原代码的条件拼接（files=0 时只显示子文件夹段、subfolders=0 时只显示文件段、两者都非空用「、」连接），代码里不再手拼 counts。语气为警告 + 安全语义说明（条目进回收站可恢复），与回收站/查重文案的「移入回收站，可随时恢复」口径一致。英文 'Folder "{name}" contains …, and its files will be moved to the trash so you can restore them at any time.'。
+  ///
+  /// In zh, this message translates to:
+  /// **'文件夹「{name}」内有 {files, plural, =0{{subfolders, plural, =0{} other{{subfolders} 个子文件夹}}} other{{files} 个文件{subfolders, plural, =0{} other{、{subfolders} 个子文件夹}}}}，删除后其中的文件将移入回收站，可随时恢复。'**
+  String folder_delete_message(num files, Object name, num subfolders);
+
+  /// 非空文件夹删除确认 AlertDialog 右侧的 danger 确认按钮（红色加粗文字，左侧为 common_cancel「取消」）。主 arb 无通用「删除」按钮 key，故新建。语气为危险确认。英文 'Delete'。
+  ///
+  /// In zh, this message translates to:
+  /// **'删除'**
+  String get folder_delete_confirm;
+
+  /// 删除文件夹成功后的 SnackBar（长按菜单 → 删除文件夹 → 确认后）。name=被删文件夹名。语气为完成。与 album_created_snack 等「已…「名字」」句式一致。英文 'Deleted folder "{name}"'。
+  ///
+  /// In zh, this message translates to:
+  /// **'已删除文件夹「{name}」'**
+  String folder_deleted_snack(Object name);
+
+  /// 删除文件夹时数据层抛错后的 SnackBar。error 为异常文本。语气为错误提示，句式与 folder_create_failed / folder_rename_failed 保持一致。英文 'Failed to delete folder: {error}'。
+  ///
+  /// In zh, this message translates to:
+  /// **'删除文件夹失败：{error}'**
+  String folder_delete_failed(Object error);
+
+  /// 移动目标选择的统一文案，三处共用一个 key：① 文件夹卡长按菜单的「移动到文件夹」项；② 文件夹选择弹层（folderPicker）顶部标题；③ 文件 Tab 底部批量条的「移动到文件夹」操作按钮。语气为按钮/标题动作。英文 'Move to folder'。
+  ///
+  /// In zh, this message translates to:
+  /// **'移动到文件夹'**
+  String get folder_move_to;
+
+  /// folderPicker 弹层顶部标题右侧的说明小字：移动文件夹（改父级）时显示「选择新的上级目录」，移动条目时改显已选数量（复用 home_count_items）。语气为中性指引。英文 'Choose a new parent folder'。
+  ///
+  /// In zh, this message translates to:
+  /// **'选择新的上级目录'**
+  String get folder_pick_parent_hint;
+
+  /// folderPicker 弹层列表的第一项（home 图标，点按即移到根），以及移动成功 SnackBar 里目标为根时的显示名（folder_default_name 的对位）。语气为名词。与面包屑的 folder_crumb_root「根」为不同语境的两个文案，分别保留。英文 'Root'。
+  ///
+  /// In zh, this message translates to:
+  /// **'根目录'**
+  String get folder_root;
+
+  /// 移动成功 SnackBar 的目标显示名兜底：目标 id 在 folders 中查不到时显示「文件夹」（正常路径显示文件夹实际名或「根目录」）。语气为名词兜底。英文 'Folder'。
+  ///
+  /// In zh, this message translates to:
+  /// **'文件夹'**
+  String get folder_default_name;
+
+  /// 移动条目或移动文件夹成功后的 SnackBar（folderPicker 点选目标后，弹层已关闭，用外层 context 弹出）。name=目标显示名（文件夹名 / 「根目录」/「文件夹」兜底）。语气为完成。与 album_moved_into_snack（已移入「{name}」）句式一致但措辞不同（此处为「移动到」）。英文 'Moved to "{name}"'。
+  ///
+  /// In zh, this message translates to:
+  /// **'已移动到「{name}」'**
+  String folder_moved_snack(Object name);
+
+  /// 移动条目/文件夹到目标失败时的 SnackBar（folderPicker 点选后数据层抛错，如目标不存在、防成环校验失败）。error 为异常文本。语气为错误提示。英文 'Move failed: {error}'。
+  ///
+  /// In zh, this message translates to:
+  /// **'移动失败：{error}'**
+  String folder_move_failed(Object error);
+
+  /// 文件 Tab 顶部命令条「新建文件夹」创建成功后的 SnackBar（home_shell._createFolder）。name=新文件夹名。语气为完成。与 album_created_snack（已创建相簿「{name}」）同句式不同对象。英文 'Created folder "{name}"'。
+  ///
+  /// In zh, this message translates to:
+  /// **'已创建文件夹「{name}」'**
+  String folder_created_snack(Object name);
+
+  /// 进入某子文件夹后该目录无文件也无子文件夹时的空态标题（DsEmptyState，folder_open 图标，下方按钮为「导入文件」）。根目录空态用 home_empty_files_title「还没有文件」，两者分支显示、互不替代。语气为中性陈述。英文 'This folder is empty'。
+  ///
+  /// In zh, this message translates to:
+  /// **'此文件夹为空'**
+  String get folder_empty_title;
+
+  /// 子文件夹空态（folder_empty_title）下方的说明文字，解释 M8 的两条入夹路径：手动多选移动、在本文件夹内直接导入。语气为引导。英文 'Move files here, or imported files will land in this folder.'。
+  ///
+  /// In zh, this message translates to:
+  /// **'可以把文件移动到这里，导入的文件也会落在当前文件夹。'**
+  String get folder_empty_message;
+
+  /// 子文件夹内有子文件夹但没有文件时，列表底部的灰色小字提示（13px textSecondary，位于文件夹卡片区下方、导入按钮上方）。根目录同位置显示 home_empty_files_title「还没有文件」（三元分支）。语气为中性陈述。英文 'This folder has no files yet'。
+  ///
+  /// In zh, this message translates to:
+  /// **'此文件夹还没有文件'**
+  String get folder_no_files;
+
+  /// 文件 Tab 面包屑导航的第一段文字（点按回退到根），以及文件夹名解析失败时的兜底显示；当前级加粗。分隔符「›」为符号不翻译。与 folderPicker 的 folder_root「根目录」为不同位置的两个文案（面包屑更短）。英文 'Root'。
+  ///
+  /// In zh, this message translates to:
+  /// **'根'**
+  String get folder_crumb_root;
+
+  /// 文件夹卡（DsListTile subtitle，文件名下方）的内容计数：恒显示文件数，子文件夹数大于 0 时追加「 · N 个子文件夹」。ICU plural 还原原三元拼接，中文侧 files 用 other（0 也显示「0 个文件」）、subfolders 用 =0 分支（0 时不显示后段）。测试断言「1 个文件」须逐字保留。英文 '{files} file(s) · {n} subfolder(s)'。
+  ///
+  /// In zh, this message translates to:
+  /// **'{files,plural, other{{files} 个文件}}{subfolders, plural, =0{} other{ · {subfolders} 个子文件夹}}'**
+  String folder_card_counts(num files, num subfolders);
+
+  /// 数据层，gL10n 模式（library_controller.createFolder，无 context，接线用 gL10n?.folder_unnamed ?? '未命名文件夹'）：新建文件夹时名称去空白后为空的兜底名。与 data_album_unnamed「未命名相簿」同句式不同对象，兜底中文须与 arb 值逐字一致。英文 'Untitled folder'。
+  ///
+  /// In zh, this message translates to:
+  /// **'未命名文件夹'**
+  String get folder_unnamed;
+
+  /// 数据层，gL10n 模式（library_controller 的 createFolder / moveEntriesToFolder / moveFolder 三处 StateError，无 context，接线用 gL10n?.folder_err_not_found(id) ?? '目标文件夹不存在：$id'）：目标 id 在 folders 中不存在时抛出，会经 UI 层「操作失败：{error}」包装展示给用户。id=目标文件夹 id（运行时值，不翻译）。语气为错误提示。英文 'Target folder does not exist: {id}'。
+  ///
+  /// In zh, this message translates to:
+  /// **'目标文件夹不存在：{id}'**
+  String folder_err_not_found(Object id);
+
+  /// 数据层，gL10n 模式（library_controller.moveFolder 的 StateError，无 context，接线用 gL10n?.folder_err_cycle ?? '不能把文件夹移动到自身或它的子文件夹'）：防成环校验失败（目标父级在自身子树内）时抛出，会经 UI 层「操作失败：{error}」展示。语气为错误提示。英文 'Cannot move a folder into itself or its subfolders'。
+  ///
+  /// In zh, this message translates to:
+  /// **'不能把文件夹移动到自身或它的子文件夹'**
+  String get folder_err_cycle;
+
+  /// 音频播放页（audio_player_page.dart）中央错误态的标题：白色 error_outline 图标下方 15 号加粗灰白文字（ValueKey audio.error）。触发场景：内存 loopback 服务绑定失败、切换曲目读字节失败、播放器初始化/播放失败、播放器 hasError。与视频页 video_error_playback「无法播放：{error}」区分：本页是无参数的通用标题，不带错误详情；配套说明见 audio_error_detail。
+  ///
+  /// In zh, this message translates to:
+  /// **'音频无法播放'**
+  String get audio_error_title;
+
+  /// 音频播放页错误态标题（audio_error_title）正下方的说明文字（12 号浅灰、居中单行）；当错误为通用的「音频无法播放」时显示本句。语气：简短的失败解释，不暴露技术细节。
+  ///
+  /// In zh, this message translates to:
+  /// **'文件可能已损坏或格式暂不支持'**
+  String get audio_error_detail;
+
+  /// 音频播放页顶部文件名下方的曲目序号（白色 54% 透明、11 号加粗），仅播放列表模式（传入同目录曲目）显示；index 为当前曲序号（从 1 开始），total 为曲目总数，如「3/12 首」。
+  ///
+  /// In zh, this message translates to:
+  /// **'{index}/{total} 首'**
+  String audio_track_index(Object index, Object total);
+
+  /// 音频播放页底部控制条最左侧「上一曲」按钮（skip_previous 图标）的 tooltip/无障碍提示；单曲模式下按钮禁用置灰时仍显示。与视频页 video_tooltip_previous「上一集」区分：音频按「曲」计数。
+  ///
+  /// In zh, this message translates to:
+  /// **'上一曲'**
+  String get audio_tooltip_prev;
+
+  /// 音频播放页底部控制条最右侧「下一曲」按钮（skip_next 图标）的 tooltip/无障碍提示；单曲模式下按钮禁用置灰时仍显示。与视频页 video_tooltip_next「下一集」区分：音频按「曲」计数。
+  ///
+  /// In zh, this message translates to:
+  /// **'下一曲'**
+  String get audio_tooltip_next;
+
+  /// archive_pane.dart 不支持格式信息页（rar/bz2/xz/zst 源文件打开时整屏居中）正文，对应顶层 const archiveUnsupportedText；文件名下方、导出按钮上方。英文 'Preview not available; export the file and open it with an external app'。
+  ///
+  /// In zh, this message translates to:
+  /// **'暂不支持预览，可导出后用外部工具打开'**
+  String get archive_unsupported;
+
+  /// archive_pane.dart 损坏包错误态整屏文案，对应顶层 const archiveCorruptText；也作 parseArchive/readEntry 各类解析异常的兜底文案。英文 'Cannot open archive: the file is damaged or not a valid archive format'。
+  ///
+  /// In zh, this message translates to:
+  /// **'无法打开压缩包：文件损坏或不是有效的压缩格式'**
+  String get archive_corrupt;
+
+  /// archive_pane.dart 空包错误态 DsEmptyState 标题，对应顶层 const archiveEmptyText。英文 'No files in this archive'。
+  ///
+  /// In zh, this message translates to:
+  /// **'压缩包内没有文件'**
+  String get archive_empty_title;
+
+  /// archive_pane.dart 空包 DsEmptyState 的补充说明（archiveEmptyHintText），以及进入某空目录时列表中央的居中提示。英文 'This archive has no browsable entries'。
+  ///
+  /// In zh, this message translates to:
+  /// **'该压缩包没有任何可浏览的条目'**
+  String get archive_empty_hint;
+
+  /// archive_pane.dart 扩展名与魔数都无法识别时的错误态文案，对应顶层 const archiveUnknownFormatText。英文 'Unrecognized archive format; preview is not available'。
+  ///
+  /// In zh, this message translates to:
+  /// **'无法识别的压缩格式，暂不支持预览'**
+  String get archive_unknown_format;
+
+  /// archive_pane.dart 目录列表行右侧黄色小角标（音视频/老格式等暂无查看器的条目），对应顶层 const archivePreviewPendingText；语气：短标签。英文 'Not previewable'。
+  ///
+  /// In zh, this message translates to:
+  /// **'暂不可预览'**
+  String get archive_preview_pending;
+
+  /// archive_pane.dart 点开「暂不可预览」条目时弹出的 SnackBar，对应顶层 const archiveNotPreviewableToast。英文 'Not previewable; extract it and open it with an external app'。
+  ///
+  /// In zh, this message translates to:
+  /// **'暂不可预览，可解压后用外部工具打开'**
+  String get archive_not_previewable;
+
+  /// archive_pane.dart 未解锁就点「解压到保险库」时的 SnackBar，对应顶层 const archiveLockedToast。英文 'The vault is locked. Unlock it and try again.'。
+  ///
+  /// In zh, this message translates to:
+  /// **'保险库已锁定，请先解锁后重试'**
+  String get archive_locked;
+
+  /// archive_pane.dart 打开包内文本条目失败（超 256 KiB / 非 UTF-8）时的 SnackBar，对应顶层 const archiveTextUnreadableToast。英文 'Cannot preview this file: too large or not plain text'。
+  ///
+  /// In zh, this message translates to:
+  /// **'无法预览该文件：内容过大或不是文本'**
+  String get archive_text_unreadable;
+
+  /// archive_pane.dart 解压进度弹层进行中状态的大标题（锁图标下方），对应顶层 const archiveExtractingTitle。英文 'Extracting to vault…'。
+  ///
+  /// In zh, this message translates to:
+  /// **'正在解压到保险库…'**
+  String get archive_extracting_title;
+
+  /// archive_pane.dart 解压进度弹层进度条下方的小字说明，对应顶层 const archiveExtractingHint；语气：安全承诺。英文 'Plaintext stays in memory only; entries are encrypted when saved to the vault'。
+  ///
+  /// In zh, this message translates to:
+  /// **'明文仅在内存中处理，完成后加密入库'**
+  String get archive_extracting_hint;
+
+  /// archive_pane.dart 解压进度弹层成功态大标题（绿色对勾下方），对应顶层 const archiveExtractDoneTitle；与 archive_extract_failed_title 成对。英文 'Extraction complete'。
+  ///
+  /// In zh, this message translates to:
+  /// **'解压完成'**
+  String get archive_extract_done_title;
+
+  /// archive_pane.dart 解压进度弹层失败态大标题，对应顶层 const archiveExtractFailedTitle；也作为解压结果 SnackBar 的前缀语义（见 archive_extract_failed_summary）。英文 'Extraction failed'。
+  ///
+  /// In zh, this message translates to:
+  /// **'解压失败'**
+  String get archive_extract_failed_title;
+
+  /// archive_pane.dart 批量导出全部成功后的 SnackBar；由顶层 const archiveExportDonePrefix + archiveExportDoneSuffix 拼接而来，按 §4.2 改为 ICU 插值，count=导出文件数。英文 '{count} files exported to the system folder'。
+  ///
+  /// In zh, this message translates to:
+  /// **'已导出 {count} 个文件到系统文件夹'**
+  String archive_export_done(Object count);
+
+  /// archive_pane.dart 用户在系统保存位置选择器取消后（或中途取消）的 SnackBar；由顶层 const archiveExportCancelledPrefix 拼接而来，count=已导出文件数。英文 'Export cancelled ({count} files exported)'。
+  ///
+  /// In zh, this message translates to:
+  /// **'已取消导出（已导出 {count} 个）'**
+  String archive_export_cancelled(Object count);
+
+  /// archive_pane.dart 解压到保险库全部成功后的 SnackBar；由顶层 const archiveExtractSnackPrefix + archiveExtractSnackSuffix 拼接而来，count=入库文件数。英文 '{count} files extracted to the vault'。
+  ///
+  /// In zh, this message translates to:
+  /// **'已解压 {count} 个文件到保险库'**
+  String archive_extract_snack(Object count);
+
+  /// archive_pane.dart 底部多选操作栏顶部居中的已选计数行；由顶层 const archiveSelectedPrefix + archiveSelectedSuffix 拼接而来，count=已选文件数。英文 '{count} files selected'。
+  ///
+  /// In zh, this message translates to:
+  /// **'已选择 {count} 个文件'**
+  String archive_selected_count(Object count);
+
+  /// archive_pane.dart 目录浏览头部右侧进入多选模式的 TextButton 文字，对应顶层 const archiveSelectText；与多选态下的 common_select_all / common_cancel 并排。值与主 arb home_header_select 相同但语义属压缩包面板，如 lead 要求可改复用。英文 'Select'。
+  ///
+  /// In zh, this message translates to:
+  /// **'选择'**
+  String get archive_select;
+
+  /// archive_pane.dart 底部多选操作栏左侧主按钮（锁图标）文字，对应顶层 const archiveExtractActionText；语气：主操作按钮。英文 'Extract to vault'。
+  ///
+  /// In zh, this message translates to:
+  /// **'解压到保险库'**
+  String get archive_extract_action;
+
+  /// archive_pane.dart 底部多选操作栏右侧次按钮（下载图标）文字，以及不支持格式信息页的导出按钮，对应顶层 const archiveExportActionText。英文 'Export to system folder'。
+  ///
+  /// In zh, this message translates to:
+  /// **'导出到系统文件夹'**
+  String get archive_export_action;
+
+  /// archive_pane.dart 目录面包屑左侧向上箭头 IconButton 的 tooltip（位于子目录时显示），对应顶层 const archiveBackUpTooltip。英文 'Up one level'。
+  ///
+  /// In zh, this message translates to:
+  /// **'返回上一级'**
+  String get archive_back_up_tooltip;
+
+  /// archive_pane.dart 包内图片预览页（_ArchiveImagePage）图片解码失败时破图图标下方的文案，对应顶层 const archiveImageDecodeErrorText。英文 'Cannot decode this image'。
+  ///
+  /// In zh, this message translates to:
+  /// **'无法解码该图片'**
+  String get archive_image_decode_error;
+
+  /// archive_pane.dart 目录列表行右侧的副标题（目录行显示「文件夹」，文件行显示大小），对应顶层 const archiveFolderLabel。英文 'Folder'。
+  ///
+  /// In zh, this message translates to:
+  /// **'文件夹'**
+  String get archive_folder_label;
+
+  /// archive_pane.dart 解压炸弹防护：条目数超限（kArchiveMaxEntries 默认 20000）时的错误态/异常文案，由 archiveBombEntriesText(int max) 生成，max=限额值。英文 'Archive has more than {max} entries; opening was refused (suspected zip bomb)'。
+  ///
+  /// In zh, this message translates to:
+  /// **'压缩包条目数超过 {max} 个，已拒绝打开（疑似解压炸弹）'**
+  String archive_bomb_entries(Object max);
+
+  /// archive_pane.dart 解压炸弹防护：单条目解压后超限（默认 512 MiB）的错误态/异常文案，由 archiveBombEntrySizeText 生成；{size} 为 archiveLimitSizeText 格式化后的限额（如 512 MB，单位为技术写法不翻译）。英文 'A single file expands beyond {size}; extraction was refused (suspected zip bomb)'。
+  ///
+  /// In zh, this message translates to:
+  /// **'单个文件解压后超过 {size}，已拒绝解压（疑似解压炸弹）'**
+  String archive_bomb_entry_size(Object size);
+
+  /// archive_pane.dart 解压炸弹防护：累计解压字节超限（默认 2 GiB）的错误态/异常文案，由 archiveBombTotalText 生成；{size} 同 archive_bomb_entry_size。英文 'Total expanded size exceeds {size}; extraction was refused (suspected zip bomb)'。
+  ///
+  /// In zh, this message translates to:
+  /// **'解压后总大小超过 {size}，已拒绝解压（疑似解压炸弹）'**
+  String archive_bomb_total(Object size);
+
+  /// archive_pane.dart ArchiveListing.readEntry 读取不存在条目时抛 ArchiveParseException 的文案（会显示在错误态/Toast）；{path} 为包内相对路径，作为变量传入不逐字翻译。英文 'Entry not found in archive: {path}'。
+  ///
+  /// In zh, this message translates to:
+  /// **'压缩包内不存在该条目：{path}'**
+  String archive_entry_missing(Object path);
+
+  /// archive_pane.dart 解压弹层返回后有失败明细时的结果 SnackBar（_extractSelected）；{error} 为第一条失败原因，count=已入库文件数。英文 'Extraction failed: {error} ({count} files imported)'。
+  ///
+  /// In zh, this message translates to:
+  /// **'解压失败：{error}（已入库 {count} 个）'**
+  String archive_extract_failed_summary(Object count, Object error);
+
+  /// archive_pane.dart 批量导出中途写入失败的结果 SnackBar（_exportItems）；{error} 为「文件名: 异常」明细，count=已导出文件数。英文 'Export interrupted: {error} ({count} files exported)'。
+  ///
+  /// In zh, this message translates to:
+  /// **'导出中断：{error}（已导出 {count} 个）'**
+  String archive_export_interrupted(Object count, Object error);
+
+  /// archive_pane.dart 解压进度弹层 _start 捕获非炸弹/非解析类异常时的错误文案；{error} 为异常 toString()。英文 'Extraction failed: {error}'。
+  ///
+  /// In zh, this message translates to:
+  /// **'解压失败：{error}'**
+  String archive_extract_error(Object error);
+
+  /// archive_pane.dart 解压进度弹层成功态对勾标题下方的摘要行（_buildDone）；count=本次入库文件数。英文 '{count} files encrypted and saved to the vault'。
+  ///
+  /// In zh, this message translates to:
+  /// **'已加密入库 {count} 个文件'**
+  String archive_extract_done_summary(Object count);
+
+  /// archive_pane.dart 解压进度弹层成功态下方的红色失败明细行（最多列前 3 条，条目间用中文分号连接）；count=失败条目数，details=已拼好的明细串。英文 '{count} failed: {details}'。
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 个失败：{details}'**
+  String archive_extract_failed_list(Object count, Object details);
+
+  /// office_pane.dart 打不开时的统一错误态正文（zip 损坏 / XML 损坏 / 结构缺失），对应顶层 const officeErrorCorruptText，也作 OfficeFormatException 默认文案。英文 'The file is damaged or not a valid Office document'。
+  ///
+  /// In zh, this message translates to:
+  /// **'文件已损坏，或不是有效的 Office 文档'**
+  String get office_error_corrupt;
+
+  /// office_pane.dart 三种 OOXML 容器都不匹配时的错误态正文，对应顶层 const officeErrorUnsupportedText。英文 'This Office file type is not supported yet'。
+  ///
+  /// In zh, this message translates to:
+  /// **'暂不支持该 Office 文件类型'**
+  String get office_error_unsupported;
+
+  /// office_pane.dart 空文档/空演示的占位正文（_EmptyView 默认文案、pptx 空页卡片中央），对应顶层 const officeEmptyText。英文 'This file has no displayable content'。
+  ///
+  /// In zh, this message translates to:
+  /// **'该文件不包含可显示的内容'**
+  String get office_empty;
+
+  /// office_pane.dart xlsx 工作表无行或无列时的占位正文，对应顶层 const officeSheetEmptyText。英文 'This worksheet has no content'。
+  ///
+  /// In zh, this message translates to:
+  /// **'该工作表没有内容'**
+  String get office_sheet_empty;
+
+  /// office_pane.dart pptx 底部页码导航中间的文字，由顶层 const officePageIndicatorText(index, total) 生成（index 从 0 起，current=index+1）；与 viewer_pdf_page_indicator 措辞相同但归属 Office 面板。英文 'Page {current} of {total}'。
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {current} / {total} 页'**
+  String office_page_indicator(Object current, Object total);
+
+  /// office_pane.dart pptx 页码导航左侧箭头 IconButton 的 tooltip（第一页时禁用），对应顶层 const officePrevPageText。英文 'Previous page'。
+  ///
+  /// In zh, this message translates to:
+  /// **'上一页'**
+  String get office_prev_page;
+
+  /// office_pane.dart pptx 页码导航右侧箭头 IconButton 的 tooltip（最后一页时禁用），对应顶层 const officeNextPageText。英文 'Next page'。
+  ///
+  /// In zh, this message translates to:
+  /// **'下一页'**
+  String get office_next_page;
+
+  /// office_pane.dart xlsx 解析兜底：workbook 未给出工作表名时的默认标签（_parseXlsx 中三处兜底），index 从 1 起，显示在顶部工作表切换标签。英文 'Sheet {index}'。
+  ///
+  /// In zh, this message translates to:
+  /// **'工作表 {index}'**
+  String office_sheet_default_name(Object index);
+
+  /// epub_pane.dart 打开失败时的整屏错误态正文（损坏/非 EPUB/结构缺失），对应顶层 const epubErrorText，也是 EpubException 的默认 reason。英文 'The file is damaged or not a valid EPUB file'。
+  ///
+  /// In zh, this message translates to:
+  /// **'文件损坏或不是有效的 EPUB 文件'**
+  String get epub_error;
+
+  /// epub_pane.dart 章节 XHTML 在包内找不到时正文中央的占位文案，对应顶层 const epubChapterMissingText。英文 'Chapter content is missing'。
+  ///
+  /// In zh, this message translates to:
+  /// **'章节内容缺失'**
+  String get epub_chapter_missing;
+
+  /// epub_pane.dart 空章节（解析后无块级内容）正文中央的占位文案，对应顶层 const epubChapterEmptyText。英文 'This chapter has no content'。
+  ///
+  /// In zh, this message translates to:
+  /// **'本章没有内容'**
+  String get epub_chapter_empty;
+
+  /// epub_pane.dart 阅读页 AppBar 左侧菜单按钮的 tooltip（打开右侧目录抽屉），以及目录抽屉顶部标题，两处同一文案共用本 key。英文 'Contents'。
+  ///
+  /// In zh, this message translates to:
+  /// **'目录'**
+  String get epub_toc;
+
+  /// epub_pane.dart 阅读页 AppBar 右侧左箭头 IconButton 的 tooltip（第一章时禁用）。英文 'Previous chapter'。
+  ///
+  /// In zh, this message translates to:
+  /// **'上一章'**
+  String get epub_prev_chapter;
+
+  /// epub_pane.dart 阅读页 AppBar 右侧右箭头 IconButton 的 tooltip（最后一章时禁用）。英文 'Next chapter'。
+  ///
+  /// In zh, this message translates to:
+  /// **'下一章'**
+  String get epub_next_chapter;
+
+  /// epub_pane.dart 阅读页 AppBar 底部阅读进度条下方的小字计数；current=当前章序号（从 1 起），total=章总数。英文 'Chapter {current} of {total}'。
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {current} / {total} 章'**
+  String epub_chapter_progress(Object current, Object total);
+
+  /// epub_pane.dart 无 nav/ncx 目录时的回退章标题（_toc 回退）与 AppBar 无匹配目录条目时的回退标题（_chapterTitle），number 从 1 起。英文 'Chapter {number}'。
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {number} 章'**
+  String epub_chapter_fallback_title(Object number);
+
+  /// epub_pane.dart 封面页底部 FilledButton 按钮文字（点按进入正文）。英文 'Start reading'。
+  ///
+  /// In zh, this message translates to:
+  /// **'开始阅读'**
+  String get epub_start_reading;
+
+  /// epub_pane.dart 阅读页 AppBar 上减小正文字号的 TextButton 文字（字号已到 12pt 下限时禁用）；中英同为 'A-'，属排版符号。英文 'A-'。
+  ///
+  /// In zh, this message translates to:
+  /// **'A-'**
+  String get epub_font_decrease;
+
+  /// epub_pane.dart 阅读页 AppBar 上增大正文字号的 TextButton 文字（字号已到 28pt 上限时禁用）；中英同为 'A+'，属排版符号。英文 'A+'。
+  ///
+  /// In zh, this message translates to:
+  /// **'A+'**
+  String get epub_font_increase;
+
+  /// epub_pane.dart 章节内图片资源缺失或解码失败且无 alt 时显示的占位文本（块级图、行内图、errorBuilder 三处）。英文 '[image]'。
+  ///
+  /// In zh, this message translates to:
+  /// **'[图片]'**
+  String get epub_image_placeholder;
+
+  /// epub_pane.dart 章节内图片资源缺失或解码失败但带 alt 时显示的占位文本；{alt} 为电子书 XHTML 中的 alt 属性原文（内容，不翻译）。英文 '[image: {alt}]'。
+  ///
+  /// In zh, this message translates to:
+  /// **'[图片: {alt}]'**
+  String epub_image_alt(Object alt);
+
+  /// markdown_pane.dart 渲染视图为空（AST 为空或解析失败）时视图中央的空态文案，对应顶层 const markdownEmptyText。英文 'No content'。
+  ///
+  /// In zh, this message translates to:
+  /// **'暂无内容'**
+  String get markdown_empty;
+
+  /// markdown_pane.dart 顶部右侧切换按钮在渲染视图下显示的文字（点击切到源码视图）。英文 'Source'。
+  ///
+  /// In zh, this message translates to:
+  /// **'源码'**
+  String get markdown_action_source;
+
+  /// markdown_pane.dart 顶部右侧切换按钮在源码视图下显示的文字（点击切回渲染视图）。英文 'Rendered'。
+  ///
+  /// In zh, this message translates to:
+  /// **'渲染'**
+  String get markdown_action_render;
 }
 
 class _AppLocalizationsDelegate

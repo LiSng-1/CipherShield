@@ -55,6 +55,15 @@ dependencies:
   # PDF 内置渲染（内置保 FLAG_SECURE，不走系统查看器）；
   # 锁定 3.7.0——API 按该版本核实（Dart ^3.14.0 / Flutter >=3.50.0 兼容本工程）
   pdfrx: 3.7.0
+  # ---- 全格式内存预览（docs/21）：均为 MIT 纯 Dart 包 ----
+  # zip/tar/gz 解压容器（压缩包预览/解压、EPUB、Office 均为 zip 容器）
+  archive: ^4.0.2
+  # SVG 矢量图解析（预渲染位图后进图片查看器）
+  flutter_svg: ^2.0.10
+  # Markdown AST（.md 格式化渲染）
+  markdown: ^7.3.0
+  # Office/EPUB 的 XML 解析
+  xml: ^6.5.0
 
 dev_dependencies:
   flutter_test:

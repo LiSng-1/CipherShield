@@ -13,6 +13,7 @@ import '../bridge/video_thumb_bridge.dart';
 import 'app_settings.dart';
 import 'import_progress.dart';
 import 'models.dart';
+import 'special_image_decode.dart';
 
 class ImportOutcome {
   ImportOutcome({
@@ -74,6 +75,10 @@ class ImportService {
     '.webp',
     '.gif',
     '.bmp',
+    // docs/21：HEIC/HEIF（原生解码）与 SVG（预渲染位图）归图片类
+    '.heic',
+    '.heif',
+    '.svg',
   };
   static const Set<String> videoExt = {
     '.mp4',
@@ -255,13 +260,30 @@ class ImportService {
   }) async {
     _ThumbnailData thumb = const _ThumbnailData(0, 0, null);
     if (kind == EntryKind.image && imageBytes != null) {
-      // Android 优先走 BitmapFactory 采样解码（12MP 照片逐张纯 Dart 解码是批量导入
-      // 的主要耗时）。非 Android / 通道不可用 / 解码失败时保留原纯 Dart 后台路径。
-      final ImageThumbResult? native = await ImageThumbBridge.instance
-          .makeThumbnail(imageBytes, maxPx: thumbPx);
-      thumb = native != null
-          ? _ThumbnailData(native.width, native.height, native.jpeg)
-          : await Isolate.run(() => _buildThumbnailImage(imageBytes, thumbPx));
+      // M6 SVG：flutter_svg 预渲染（Picture.toImage 需要 dart:ui，只能留在主
+      // isolate，不能进下面的 Isolate.run）。铺白底避免网格透明背景透出，
+      // 宽高取 viewBox 内容尺寸；缓存键含尺寸的位图缓存见查看器侧。
+      final SpecialImageBitmap? svg =
+          sniffSpecialImageFormat(imageBytes) == SpecialImageFormat.svg
+          ? await prerenderSvg(
+              imageBytes,
+              maxWidth: thumbPx,
+              maxHeight: thumbPx,
+              background: true,
+            )
+          : null;
+      if (svg != null) {
+        thumb = _ThumbnailData(svg.contentWidth, svg.contentHeight, svg.bytes);
+      } else {
+        // Android 优先走 BitmapFactory 采样解码（12MP 照片逐张纯 Dart 解码是批量
+        // 导入的主要耗时）；HEIC/HEIF 同样由该通道原生解码（BitmapFactory 支持
+        // HEIF）。非 Android / 通道不可用 / 解码失败时保留原纯 Dart 后台路径。
+        final ImageThumbResult? native = await ImageThumbBridge.instance
+            .makeThumbnail(imageBytes, maxPx: thumbPx);
+        thumb = native != null
+            ? _ThumbnailData(native.width, native.height, native.jpeg)
+            : await Isolate.run(() => _buildThumbnailImage(imageBytes, thumbPx));
+      }
     }
     return _entryWithThumbnail(
       fileName: fileName,

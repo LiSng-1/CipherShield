@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/library_controller.dart';
 import '../../data/models.dart';
 import '../../data/settings_provider.dart';
+import '../../data/special_image_decode.dart';
 import '../../l10n/l10n.dart';
 import '../ds/ds_misc.dart';
 import '../pages/image_editor_page.dart';
@@ -116,6 +117,43 @@ ImageProvider<Object> viewerDecodeProvider(
     height: target.height,
     policy: ResizeImagePolicy.fit,
   );
+}
+
+/// 特殊格式（SVG / HEIC）预解码位图缓存。
+///
+/// 键 = 条目缓存键 + 目标包围盒尺寸：同一条目在不同显示尺寸（旋转/窗口变化）
+/// 下各自缓存，避免尺寸不同的位图互相覆盖后反复重解码。
+final Map<String, Future<SpecialImageBitmap?>> _specialDecodeCache =
+    <String, Future<SpecialImageBitmap?>>{};
+
+/// 清空特殊格式解码缓存（测试与锁定清理用）。
+void clearSpecialImageDecodeCache() => _specialDecodeCache.clear();
+
+/// 查看器统一的**特殊格式**解码入口：SVG → `flutter_svg` 预渲染位图，
+/// HEIC/HEIF → 原生 `ImageThumbChannel.decodeFull`；其余格式返回 null，
+/// 调用方继续走 [viewerDecodeProvider] 的既有路径（其余格式不动）。
+///
+/// [cacheKey] 用条目 id；为空时退化为字节身份，避免不同条目串缓存。
+/// [target] 为目标包围盒：SVG 按它栅格化（矢量无损放大），
+/// HEIC 按它等比缩放（不放大）。结果按「缓存键 + 尺寸」缓存。
+Future<SpecialImageBitmap?> viewerSpecialDecode(
+  Uint8List bytes, {
+  String? cacheKey,
+  ({int width, int height})? target,
+}) async {
+  if (sniffSpecialImageFormat(bytes) == null) return null;
+  final String key =
+      (cacheKey != null && cacheKey.isNotEmpty)
+      ? cacheKey
+      : 'img-${identityHashCode(bytes)}';
+  final String sizedKey = '$key|${target?.width ?? 0}x${target?.height ?? 0}';
+  return _specialDecodeCache.putIfAbsent(sizedKey, () {
+    return decodeSpecialImage(
+      bytes,
+      maxWidth: target?.width,
+      maxHeight: target?.height,
+    );
+  });
 }
 
 /// 打开图片查看器覆盖层（Navigator 路由，下层主壳保活）。
@@ -338,6 +376,17 @@ class _ImageViewerOverlayState extends ConsumerState<ImageViewerOverlay> {
         }
         if (bytes == null || !mounted) continue;
         final ({int width, int height})? target = _viewerDecodeTarget(e);
+        if (sniffSpecialImageFormat(bytes) != null) {
+          // SVG/HEIC：引擎 precache 解不了，改为预热特殊解码（预渲染/原生通道）。
+          unawaited(
+            viewerSpecialDecode(
+              bytes,
+              cacheKey: e.id,
+              target: target,
+            ).then((_) {}),
+          );
+          continue;
+        }
         unawaited(
           precacheImage(
             viewerDecodeProvider(bytes, target),
@@ -1060,8 +1109,78 @@ class _ZoomableImage extends StatefulWidget {
   State<_ZoomableImage> createState() => _ZoomableImageState();
 }
 
+/// 特殊格式（SVG/HEIC）在查看器内的解码阶段：
+/// none = 普通格式（走既有 `viewerDecodeProvider`）；loading = 解码中；
+/// done = 已得到位图；failed = 解码失败（显示错误态）。
+enum _SpecialState { none, loading, done, failed }
+
 class _ZoomableImageState extends State<_ZoomableImage>
     with TickerProviderStateMixin {
+  /// 特殊格式解码结果与阶段；请求序号用于丢弃翻页后过期的回调。
+  _SpecialState _specialState = _SpecialState.none;
+  SpecialImageBitmap? _special;
+  int _specialRequest = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _startSpecialDecode();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ZoomableImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.bytes, widget.bytes) ||
+        oldWidget.cacheKey != widget.cacheKey ||
+        oldWidget.cacheWidth != widget.cacheWidth ||
+        oldWidget.cacheHeight != widget.cacheHeight) {
+      _startSpecialDecode();
+    }
+  }
+
+  /// SVG/HEIC 分支：异步预渲染或走原生通道解码；普通格式直接置 none。
+  void _startSpecialDecode() {
+    final Uint8List? bytes = widget.bytes;
+    if (bytes == null || sniffSpecialImageFormat(bytes) == null) {
+      _specialRequest++;
+      _special = null;
+      _specialState = _SpecialState.none;
+      return;
+    }
+    final int request = ++_specialRequest;
+    _special = null;
+    _specialState = _SpecialState.loading;
+    viewerSpecialDecode(
+      bytes,
+      cacheKey: widget.cacheKey,
+      target: (widget.cacheWidth != null && widget.cacheHeight != null)
+          ? (width: widget.cacheWidth!, height: widget.cacheHeight!)
+          : null,
+    ).then((SpecialImageBitmap? bmp) {
+      // 翻页/dispose 后的过期结果一律丢弃。
+      if (!mounted || request != _specialRequest) return;
+      setState(() {
+        if (bmp == null) {
+          _specialState = _SpecialState.failed;
+        } else {
+          _special = bmp;
+          _specialState = _SpecialState.done;
+        }
+      });
+    });
+  }
+
+  /// 展示用宽高比：优先用特殊位图解码出的原始内容尺寸（SVG viewBox /
+  /// HEIC 原图），否则用条目元数据宽高。
+  double get _aspect {
+    final SpecialImageBitmap? bmp = _special;
+    if (bmp != null && bmp.contentWidth > 0 && bmp.contentHeight > 0) {
+      return bmp.contentWidth / bmp.contentHeight;
+    }
+    return widget.aspect;
+  }
+
+
   late final AnimationController _anim =
       AnimationController(
           vsync: this,
@@ -1193,7 +1312,7 @@ class _ZoomableImageState extends State<_ZoomableImage>
     final Size v = _viewSize;
     if (v.width <= 0 || v.height <= 0) return scale;
     final double screenAspect = v.width / v.height;
-    final double a = widget.aspect > 0 ? widget.aspect : 1;
+    final double a = _aspect > 0 ? _aspect : 1;
     final double fitFactor = a >= screenAspect
         ? math.min(1.0, a)
         : screenAspect;
@@ -1402,6 +1521,56 @@ class _ZoomableImageState extends State<_ZoomableImage>
     widget.onTap();
   }
 
+  /// 清晰态内容：普通格式保持既有 [viewerDecodeProvider] 路径（其余格式不动）；
+  /// SVG → 预渲染位图、HEIC → 原生通道位图，解码中显示加载指示、失败给错误态。
+  Widget _buildClearContent(({int width, int height})? target) {
+    switch (_specialState) {
+      case _SpecialState.none:
+        return Image(
+          image: viewerDecodeProvider(widget.bytes!, target),
+          fit: BoxFit.contain,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.low,
+        );
+      case _SpecialState.loading:
+        return const Center(
+          child: SizedBox(
+            width: 30,
+            height: 30,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.5,
+              color: Colors.white54,
+            ),
+          ),
+        );
+      case _SpecialState.failed:
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.broken_image_outlined,
+                color: Colors.white54,
+                size: 44,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                l10n(context).archive_image_decode_error,
+                style: const TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+            ],
+          ),
+        );
+      case _SpecialState.done:
+        return Image(
+          image: MemoryImage(_special!.bytes),
+          fit: BoxFit.contain,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.low,
+        );
+    }
+  }
+
   Widget _buildContent() {
     if (widget.bytes == null) {
       return Center(
@@ -1441,12 +1610,7 @@ class _ZoomableImageState extends State<_ZoomableImage>
           (widget.cacheWidth != null && widget.cacheHeight != null)
           ? (width: widget.cacheWidth!, height: widget.cacheHeight!)
           : null;
-      content = Image(
-        image: viewerDecodeProvider(widget.bytes!, target),
-        fit: BoxFit.contain,
-        gaplessPlayback: true,
-        filterQuality: FilterQuality.low,
-      );
+      content = _buildClearContent(target);
     } else {
       // 遮挡态：零成本档降采样、涂抹等一次性后处理、blur 小纹理模糊。
       content = PreviewVeiledImage(

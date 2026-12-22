@@ -4503,5 +4503,349 @@
   "common_confirm": "Confirm",
   "@common_confirm": {
     "description": "Confirm button (e.g. backup master-password dialog; distinct from common_ok \"OK\"). Chinese: 确认。"
+  },
+  "folder_create": "New folder",
+  "@folder_create": {
+    "description": "Entry button in the Files tab command row (create_new_folder icon, between Sort and Select), and also the title of the create-folder dialog it opens — the same copy shares one key. Button/title tone. Chinese: 新建文件夹."
+  },
+  "folder_name_hint": "Folder name",
+  "@folder_name_hint": {
+    "description": "Input hint inside the create-folder and rename-folder text prompt dialogs (showTextPromptDialog), below the dialog title. Neutral hint tone. Distinct from album_name_hint (album context), not reused. Chinese: 输入文件夹名称."
+  },
+  "folder_create_failed": "Failed to create folder: {error}",
+  "@folder_create_failed": {
+    "description": "SnackBar shown when the data layer throws while creating a folder (Files tab → New folder → confirm). error is the raw exception text appended after the colon. Error tone. Chinese: 新建文件夹失败：{error}."
+  },
+  "folder_rename_title": "Rename folder",
+  "@folder_rename_title": {
+    "description": "Title of the rename dialog opened from the folder card long-press menu (input prefilled with the current folder name; confirm button reuses common_save). Title tone. Parallel to album_rename_title but for folders. Chinese: 重命名文件夹."
+  },
+  "folder_rename_failed": "Failed to rename: {error}",
+  "@folder_rename_failed": {
+    "description": "SnackBar shown when renaming a folder fails (long-press menu → Rename → Save). error is the exception text. Error tone; keep the same verb-failed pattern as create/delete failures. Chinese: 重命名失败：{error}."
+  },
+  "folder_delete_title": "Delete folder",
+  "@folder_delete_title": {
+    "description": "The danger Delete-folder item in the folder card long-press menu AND the title of the non-empty-folder delete confirmation AlertDialog — one key for both. Dangerous-action tone. Parallel to album_delete. Chinese: 删除文件夹."
+  },
+  "folder_delete_message": "Folder \"{name}\" contains {files, plural, =0{{subfolders, plural, =0{} other{{subfolders} subfolders}}} =1{{files} file{subfolders, plural, =0{} other{, and {subfolders} {subfolders, plural, =1{subfolder} other{subfolders}}}}} other{{files} files{subfolders, plural, =0{} other{, and {subfolders} {subfolders, plural, =1{subfolder} other{subfolders}}}}}}, and its files will be moved to the trash so you can restore them at any time.",
+  "@folder_delete_message": {
+    "description": "Body of the non-empty-folder delete confirmation AlertDialog (title folder_delete_title; buttons common_cancel and folder_delete_confirm). name=folder name; files=direct file count, subfolders=direct subfolder count. Nested ICU plural reproduces the original conditional join (files=0 shows only the subfolder part, subfolders=0 only the file part, both non-zero joined with a separator) so the app no longer string-concats counts. Warning + safety tone (entries go to the trash and are restorable), matching the trash/dedup wording. Chinese: 文件夹「{name}」内有 …，删除后其中的文件将移入回收站，可随时恢复。"
+  },
+  "folder_delete_confirm": "Delete",
+  "@folder_delete_confirm": {
+    "description": "Danger confirm button (red, bold) on the right side of the non-empty-folder delete confirmation AlertDialog; common_cancel sits to its left. The main arb has no generic Delete button key, so this one is new. Dangerous-confirm tone. Chinese: 删除."
+  },
+  "folder_deleted_snack": "Deleted folder \"{name}\"",
+  "@folder_deleted_snack": {
+    "description": "SnackBar after a folder is deleted successfully (long-press menu → Delete folder → confirm). name=deleted folder name. Completion tone; follows the same Created/Deleted-folder pattern as album_created_snack. Chinese: 已删除文件夹「{name}」."
+  },
+  "folder_delete_failed": "Failed to delete folder: {error}",
+  "@folder_delete_failed": {
+    "description": "SnackBar shown when deleting a folder throws. error is the exception text. Error tone; sentence pattern matches folder_create_failed / folder_rename_failed. Chinese: 删除文件夹失败：{error}."
+  },
+  "folder_move_to": "Move to folder",
+  "@folder_move_to": {
+    "description": "Shared copy for moving items, used in three places with one key: (1) the Move-to-folder item in the folder card long-press menu, (2) the folderPicker sheet's top title, (3) the Move-to-folder action button in the Files tab bottom batch bar. Button/title action tone. Chinese: 移动到文件夹."
+  },
+  "folder_pick_parent_hint": "Choose a new parent folder",
+  "@folder_pick_parent_hint": {
+    "description": "Small hint text to the right of the folderPicker sheet title: shown when moving a folder (changing its parent); when moving entries instead it shows the selected count via home_count_items. Neutral guidance tone. Chinese: 选择新的上级目录."
+  },
+  "folder_root": "Root",
+  "@folder_root": {
+    "description": "First row of the folderPicker list (home icon; tapping moves the selection to the root), and the display name of the root target in the move-success SnackBar. Noun tone. Distinct from the breadcrumb label folder_crumb_root (shorter 根), which is a different location. Chinese: 根目录."
+  },
+  "folder_default_name": "Folder",
+  "@folder_default_name": {
+    "description": "Fallback display name in the move-success SnackBar when the target id is not found among folders (normal paths show the folder's real name or folder_root). Fallback noun tone. Chinese: 文件夹."
+  },
+  "folder_moved_snack": "Moved to \"{name}\"",
+  "@folder_moved_snack": {
+    "description": "SnackBar after entries or a folder are moved successfully (fired from the outer context after the folderPicker closes). name=target display name (folder name / Root / Folder fallback). Completion tone; parallel to album_moved_into_snack but worded Moved to. Chinese: 已移动到「{name}」."
+  },
+  "folder_move_failed": "Failed to move: {error}",
+  "@folder_move_failed": {
+    "description": "SnackBar shown when moving entries/a folder to the target fails after a folderPicker pick (data-layer error such as target missing or cycle check). error is the exception text. Error tone. Chinese: 移动失败：{error}."
+  },
+  "folder_created_snack": "Created folder \"{name}\"",
+  "@folder_created_snack": {
+    "description": "SnackBar after a folder is created from the Files tab command row's New folder button (home_shell._createFolder). name=new folder name. Completion tone; parallel to album_created_snack. Chinese: 已创建文件夹「{name}」."
+  },
+  "folder_empty_title": "This folder is empty",
+  "@folder_empty_title": {
+    "description": "Empty-state title (DsEmptyState, folder_open icon) when an opened subfolder has neither files nor subfolders; the action button below is Import files. The root empty state uses home_empty_files_title instead — the two branches never replace each other. Neutral statement tone. Chinese: 此文件夹为空."
+  },
+  "folder_empty_message": "Move files here, or imported files will land in this folder.",
+  "@folder_empty_message": {
+    "description": "Explanatory line under folder_empty_title describing the two M8 ways files enter a folder: manual multi-select move, or importing while inside this folder. Guidance tone. Chinese: 可以把文件移动到这里，导入的文件也会落在当前文件夹。"
+  },
+  "folder_no_files": "This folder has no files yet",
+  "@folder_no_files": {
+    "description": "Gray small text (13px, textSecondary) at the bottom of the list when the current subfolder has subfolders but no files, shown between the folder card section and the import button. The root shows home_empty_files_title in the ternary branch at the same spot. Neutral statement tone. Chinese: 此文件夹还没有文件."
+  },
+  "folder_crumb_root": "Root",
+  "@folder_crumb_root": {
+    "description": "First segment of the Files tab breadcrumb (tap to jump back to root; bold when current), also the fallback label when a folder name cannot be resolved. The '›' separator is a symbol and is not translated. Different from folder_root (folderPicker) — the breadcrumb keeps the shorter copy. Chinese: 根."
+  },
+  "folder_card_counts": "{files, plural, =1{{files} file} other{{files} files}}{subfolders, plural, =0{} =1{ · 1 subfolder} other{ · {subfolders} subfolders}}",
+  "@folder_card_counts": {
+    "description": "Folder card content count (DsListTile subtitle under the folder name): always shows the file count, and appends ' · N subfolders' when subfolder count > 0. Nested ICU plural reproduces the original ternary concat; Chinese uses other for files (0 still renders \"0 个文件\") and a =0 branch for subfolders (omitted when 0). The test asserts exactly \"1 个文件\" in Chinese, so keep it verbatim. Chinese: {files,plural, other{{files} 个文件}{subfolders, plural, =0{} other{ · {subfolders} 个子文件夹}}}."
+  },
+  "folder_unnamed": "Untitled folder",
+  "@folder_unnamed": {
+    "description": "Data layer, gL10n pattern (library_controller.createFolder, no context; wire as gL10n?.folder_unnamed ?? '未命名文件夹'): fallback name when the entered folder name trims to empty. Parallel to data_album_unnamed; the Chinese fallback string must match the arb value verbatim. Chinese: 未命名文件夹."
+  },
+  "folder_err_not_found": "Target folder does not exist: {id}",
+  "@folder_err_not_found": {
+    "description": "Data layer, gL10n pattern (StateError thrown in createFolder / moveEntriesToFolder / moveFolder in library_controller, no context; wire as gL10n?.folder_err_not_found(id) ?? '目标文件夹不存在：$id'): raised when the target id is absent from folders; surfaced to users through the UI's 'Operation failed: {error}' wrapper. id is the runtime folder id (not translated). Error tone. Chinese: 目标文件夹不存在：{id}."
+  },
+  "folder_err_cycle": "Cannot move a folder into itself or its subfolders",
+  "@folder_err_cycle": {
+    "description": "Data layer, gL10n pattern (StateError in library_controller.moveFolder, no context; wire as gL10n?.folder_err_cycle ?? '不能把文件夹移动到自身或它的子文件夹'): anti-cycle validation failure when the new parent lies inside the folder's own subtree; surfaced via the UI's 'Operation failed: {error}' wrapper. Error tone. Chinese: 不能把文件夹移动到自身或它的子文件夹."
+  },
+  "audio_error_title": "Audio cannot be played",
+  "@audio_error_title": {
+    "description": "Title of the central error state on the Audio player page (audio_player_page.dart): the 15px bold gray-white line under the white error_outline icon (ValueKey audio.error). Shown when the in-memory loopback server fails to bind, loading a track's bytes fails, the player fails to initialize or play, or the player reports hasError. Unlike video_error_playback (\"Cannot play: {error}\"), this is a parameterless generic title with no error detail; the supporting line is audio_error_detail."
+  },
+  "audio_error_detail": "The file may be corrupted or the format is not yet supported",
+  "@audio_error_detail": {
+    "description": "Supporting line directly under the audio error title (audio_error_title) on the Audio player page (12px light gray, centered, single line); displayed when the error is the generic \"Audio cannot be played\". Tone: brief failure explanation without technical detail."
+  },
+  "audio_track_index": "{index}/{total} tracks",
+  "@audio_track_index": {
+    "description": "Track index under the file name at the top of the Audio player page (white at 54% opacity, 11px bold), shown only in playlist mode (same-directory tracks supplied); index is the current track number starting at 1 and total is the number of tracks, e.g. \"3/12 tracks\"."
+  },
+  "audio_tooltip_prev": "Previous track",
+  "@audio_tooltip_prev": {
+    "description": "Tooltip/accessibility label of the leftmost \"Previous track\" button (skip_previous icon) in the bottom control bar of the Audio player page; still shown while the button is disabled in single-track mode. Distinct from video_tooltip_previous (\"Previous episode\"): audio counts tracks."
+  },
+  "audio_tooltip_next": "Next track",
+  "@audio_tooltip_next": {
+    "description": "Tooltip/accessibility label of the rightmost \"Next track\" button (skip_next icon) in the bottom control bar of the Audio player page; still shown while the button is disabled in single-track mode. Distinct from video_tooltip_next (\"Next episode\"): audio counts tracks."
+  },
+  "archive_unsupported": "Preview not available; export the file and open it with an external app",
+  "@archive_unsupported": {
+    "description": "Centered body text on the unsupported-format info page in archive_pane.dart (rar/bz2/xz/zst source files), from top-level const archiveUnsupportedText; shown below the file name and above the export button."
+  },
+  "archive_corrupt": "Cannot open archive: the file is damaged or not a valid archive format",
+  "@archive_corrupt": {
+    "description": "Full-screen error text for a damaged archive in archive_pane.dart, from top-level const archiveCorruptText; also the fallback message for parse/read failures in parseArchive/readEntry."
+  },
+  "archive_empty_title": "No files in this archive",
+  "@archive_empty_title": {
+    "description": "Title of the DsEmptyState for an empty archive in archive_pane.dart, from top-level const archiveEmptyText."
+  },
+  "archive_empty_hint": "This archive has no browsable entries",
+  "@archive_empty_hint": {
+    "description": "Supplementary message of the empty-archive DsEmptyState (archiveEmptyHintText), also the centered hint when an empty directory is opened in archive_pane.dart."
+  },
+  "archive_unknown_format": "Unrecognized archive format; preview is not available",
+  "@archive_unknown_format": {
+    "description": "Error-state text when neither extension nor magic bytes identify the format in archive_pane.dart, from top-level const archiveUnknownFormatText."
+  },
+  "archive_preview_pending": "Not previewable",
+  "@archive_preview_pending": {
+    "description": "Yellow badge on the right of list rows in archive_pane.dart for entries with no viewer (audio/video/legacy formats), from top-level const archivePreviewPendingText; short label tone."
+  },
+  "archive_not_previewable": "Not previewable; extract it and open it with an external app",
+  "@archive_not_previewable": {
+    "description": "SnackBar shown when tapping a not-previewable entry in archive_pane.dart, from top-level const archiveNotPreviewableToast."
+  },
+  "archive_locked": "The vault is locked. Unlock it and try again.",
+  "@archive_locked": {
+    "description": "SnackBar when tapping \"Extract to vault\" while the vault is locked, in archive_pane.dart, from top-level const archiveLockedToast."
+  },
+  "archive_text_unreadable": "Cannot preview this file: too large or not plain text",
+  "@archive_text_unreadable": {
+    "description": "SnackBar when opening an in-archive text entry fails (over 256 KiB or not UTF-8) in archive_pane.dart, from top-level const archiveTextUnreadableToast."
+  },
+  "archive_extracting_title": "Extracting to vault…",
+  "@archive_extracting_title": {
+    "description": "Large title of the extraction progress sheet while running (below the lock icon) in archive_pane.dart, from top-level const archiveExtractingTitle."
+  },
+  "archive_extracting_hint": "Plaintext stays in memory only; entries are encrypted when saved to the vault",
+  "@archive_extracting_hint": {
+    "description": "Small caption below the progress bar of the extraction sheet in archive_pane.dart, from top-level const archiveExtractingHint; security-reassurance tone."
+  },
+  "archive_extract_done_title": "Extraction complete",
+  "@archive_extract_done_title": {
+    "description": "Large title of the extraction sheet success state (below the green check) in archive_pane.dart, from top-level const archiveExtractDoneTitle; pair with archive_extract_failed_title."
+  },
+  "archive_extract_failed_title": "Extraction failed",
+  "@archive_extract_failed_title": {
+    "description": "Large title of the extraction sheet failure state in archive_pane.dart, from top-level const archiveExtractFailedTitle; same wording as the prefix of archive_extract_failed_summary."
+  },
+  "archive_export_done": "{count} files exported to the system folder",
+  "@archive_export_done": {
+    "description": "SnackBar after a fully successful batch export in archive_pane.dart; merged from top-level consts archiveExportDonePrefix + archiveExportDoneSuffix into one ICU placeholder per §4.2; count = number of files exported."
+  },
+  "archive_export_cancelled": "Export cancelled ({count} files exported)",
+  "@archive_export_cancelled": {
+    "description": "SnackBar when the user cancels the system save-location picker mid-export in archive_pane.dart; merged from top-level const archiveExportCancelledPrefix; count = files already exported."
+  },
+  "archive_extract_snack": "{count} files extracted to the vault",
+  "@archive_extract_snack": {
+    "description": "SnackBar after all selected entries were extracted into the vault in archive_pane.dart; merged from top-level consts archiveExtractSnackPrefix + archiveExtractSnackSuffix; count = files imported."
+  },
+  "archive_selected_count": "{count} files selected",
+  "@archive_selected_count": {
+    "description": "Centered count line at the top of the bottom multi-select action bar in archive_pane.dart; merged from top-level consts archiveSelectedPrefix + archiveSelectedSuffix; count = selected files."
+  },
+  "archive_select": "Select",
+  "@archive_select": {
+    "description": "Text of the TextButton that enters multi-select mode in the browse header of archive_pane.dart, from top-level const archiveSelectText; sits next to common_select_all / common_cancel in select mode. Value matches main-arb home_header_select but belongs to this pane; lead may switch to reusing that key."
+  },
+  "archive_extract_action": "Extract to vault",
+  "@archive_extract_action": {
+    "description": "Label of the left primary button (lock icon) in the bottom multi-select action bar of archive_pane.dart, from top-level const archiveExtractActionText; primary-action tone."
+  },
+  "archive_export_action": "Export to system folder",
+  "@archive_export_action": {
+    "description": "Label of the right secondary button (download icon) in the bottom multi-select action bar, and of the export button on the unsupported-format info page, in archive_pane.dart, from top-level const archiveExportActionText."
+  },
+  "archive_back_up_tooltip": "Up one level",
+  "@archive_back_up_tooltip": {
+    "description": "Tooltip of the up-arrow IconButton left of the breadcrumb in archive_pane.dart (shown inside subdirectories), from top-level const archiveBackUpTooltip."
+  },
+  "archive_image_decode_error": "Cannot decode this image",
+  "@archive_image_decode_error": {
+    "description": "Text below the broken-image icon on the in-archive image preview page (_ArchiveImagePage) in archive_pane.dart, from top-level const archiveImageDecodeErrorText."
+  },
+  "archive_folder_label": "Folder",
+  "@archive_folder_label": {
+    "description": "Right-side subtitle of directory rows in archive_pane.dart (folders show \"Folder\", files show their size), from top-level const archiveFolderLabel."
+  },
+  "archive_bomb_entries": "Archive has more than {max} entries; opening was refused (suspected zip bomb)",
+  "@archive_bomb_entries": {
+    "description": "Zip-bomb protection message when the entry count exceeds the limit (kArchiveMaxEntries, default 20000) in archive_pane.dart, produced by archiveBombEntriesText(int max); max = the limit value."
+  },
+  "archive_bomb_entry_size": "A single file expands beyond {size}; extraction was refused (suspected zip bomb)",
+  "@archive_bomb_entry_size": {
+    "description": "Zip-bomb protection message when one entry expands past the limit (default 512 MiB) in archive_pane.dart, produced by archiveBombEntrySizeText; {size} is the formatted limit from archiveLimitSizeText (units such as 512 MB stay technical)."
+  },
+  "archive_bomb_total": "Total expanded size exceeds {size}; extraction was refused (suspected zip bomb)",
+  "@archive_bomb_total": {
+    "description": "Zip-bomb protection message when cumulative expanded bytes exceed the limit (default 2 GiB) in archive_pane.dart, produced by archiveBombTotalText; {size} as in archive_bomb_entry_size."
+  },
+  "archive_entry_missing": "Entry not found in archive: {path}",
+  "@archive_entry_missing": {
+    "description": "Message of the ArchiveParseException thrown by ArchiveListing.readEntry for a missing entry in archive_pane.dart (surfaced in error state / SnackBar); {path} is the in-archive relative path passed as a variable, not translated literally."
+  },
+  "archive_extract_failed_summary": "Extraction failed: {error} ({count} files imported)",
+  "@archive_extract_failed_summary": {
+    "description": "Result SnackBar after the extraction sheet returns with failures (_extractSelected in archive_pane.dart); {error} = first failure reason, count = files already imported."
+  },
+  "archive_export_interrupted": "Export interrupted: {error} ({count} files exported)",
+  "@archive_export_interrupted": {
+    "description": "Result SnackBar when a batch export fails mid-write (_exportItems in archive_pane.dart); {error} = \"filename: exception\" detail, count = files exported so far."
+  },
+  "archive_extract_error": "Extraction failed: {error}",
+  "@archive_extract_error": {
+    "description": "Error text in the extraction sheet _start when a non-bomb, non-parse exception is caught in archive_pane.dart; {error} = exception toString()."
+  },
+  "archive_extract_done_summary": "{count} files encrypted and saved to the vault",
+  "@archive_extract_done_summary": {
+    "description": "Summary line under the green check title in the extraction sheet success state (_buildDone, archive_pane.dart); count = files imported this run."
+  },
+  "archive_extract_failed_list": "{count} failed: {details}",
+  "@archive_extract_failed_list": {
+    "description": "Red failure-detail line in the extraction sheet success state (up to 3 entries, joined with a Chinese semicolon in archive_pane.dart); count = failed entries, details = the pre-joined detail string."
+  },
+  "office_error_corrupt": "The file is damaged or not a valid Office document",
+  "@office_error_corrupt": {
+    "description": "Unified error-state body when an Office file cannot be opened (broken zip / broken XML / missing structure) in office_pane.dart, from top-level const officeErrorCorruptText; also the default OfficeFormatException message."
+  },
+  "office_error_unsupported": "This Office file type is not supported yet",
+  "@office_error_unsupported": {
+    "description": "Error-state body when none of the three OOXML containers match in office_pane.dart, from top-level const officeErrorUnsupportedText."
+  },
+  "office_empty": "This file has no displayable content",
+  "@office_empty": {
+    "description": "Placeholder body for an empty document/empty presentation in office_pane.dart (default text of _EmptyView, and center text of an empty pptx slide card), from top-level const officeEmptyText."
+  },
+  "office_sheet_empty": "This worksheet has no content",
+  "@office_sheet_empty": {
+    "description": "Placeholder body when an xlsx sheet has no rows or no columns in office_pane.dart, from top-level const officeSheetEmptyText."
+  },
+  "office_page_indicator": "Page {current} of {total}",
+  "@office_page_indicator": {
+    "description": "Center text of the pptx bottom page navigator in office_pane.dart, produced by top-level const officePageIndicatorText(index, total) (index is 0-based, current = index+1); same wording as viewer_pdf_page_indicator but owned by the Office pane."
+  },
+  "office_prev_page": "Previous page",
+  "@office_prev_page": {
+    "description": "Tooltip of the left chevron IconButton in the pptx page navigator (disabled on the first page) in office_pane.dart, from top-level const officePrevPageText."
+  },
+  "office_next_page": "Next page",
+  "@office_next_page": {
+    "description": "Tooltip of the right chevron IconButton in the pptx page navigator (disabled on the last page) in office_pane.dart, from top-level const officeNextPageText."
+  },
+  "office_sheet_default_name": "Sheet {index}",
+  "@office_sheet_default_name": {
+    "description": "Default tab label when the workbook gives no sheet name (three fallbacks in _parseXlsx, office_pane.dart); index starts at 1; shown in the top sheet-switcher tabs."
+  },
+  "epub_error": "The file is damaged or not a valid EPUB file",
+  "@epub_error": {
+    "description": "Full-screen error body when an EPUB fails to open (damaged / not EPUB / missing structure) in epub_pane.dart, from top-level const epubErrorText; also the default reason of EpubException."
+  },
+  "epub_chapter_missing": "Chapter content is missing",
+  "@epub_chapter_missing": {
+    "description": "Centered placeholder when the chapter XHTML file is not found in the package, in epub_pane.dart, from top-level const epubChapterMissingText."
+  },
+  "epub_chapter_empty": "This chapter has no content",
+  "@epub_chapter_empty": {
+    "description": "Centered placeholder for an empty chapter (no block content after parsing) in epub_pane.dart, from top-level const epubChapterEmptyText."
+  },
+  "epub_toc": "Contents",
+  "@epub_toc": {
+    "description": "Tooltip of the leading menu IconButton in the reader AppBar (opens the right-side TOC drawer) and the drawer's top title in epub_pane.dart; both share this key."
+  },
+  "epub_prev_chapter": "Previous chapter",
+  "@epub_prev_chapter": {
+    "description": "Tooltip of the left chevron IconButton in the reader AppBar (disabled on the first chapter), epub_pane.dart."
+  },
+  "epub_next_chapter": "Next chapter",
+  "@epub_next_chapter": {
+    "description": "Tooltip of the right chevron IconButton in the reader AppBar (disabled on the last chapter), epub_pane.dart."
+  },
+  "epub_chapter_progress": "Chapter {current} of {total}",
+  "@epub_chapter_progress": {
+    "description": "Small counter under the reading progress bar at the bottom of the reader AppBar in epub_pane.dart; current = 1-based chapter number, total = chapter count."
+  },
+  "epub_chapter_fallback_title": "Chapter {number}",
+  "@epub_chapter_fallback_title": {
+    "description": "Fallback chapter title when there is no nav/ncx TOC (_toc fallback) and the AppBar title fallback in epub_pane.dart; number starts at 1."
+  },
+  "epub_start_reading": "Start reading",
+  "@epub_start_reading": {
+    "description": "Label of the FilledButton at the bottom of the cover page in epub_pane.dart (tap to enter the body)."
+  },
+  "epub_font_decrease": "A-",
+  "@epub_font_decrease": {
+    "description": "Text of the TextButton that decreases the body font size in the reader AppBar of epub_pane.dart (disabled at the 12pt minimum); identical in zh/en, a typographic symbol."
+  },
+  "epub_font_increase": "A+",
+  "@epub_font_increase": {
+    "description": "Text of the TextButton that increases the body font size in the reader AppBar of epub_pane.dart (disabled at the 28pt maximum); identical in zh/en, a typographic symbol."
+  },
+  "epub_image_placeholder": "[image]",
+  "@epub_image_placeholder": {
+    "description": "Placeholder shown when a chapter image resource is missing or fails to decode and there is no alt text, in epub_pane.dart (block image, inline image, and errorBuilder)."
+  },
+  "epub_image_alt": "[image: {alt}]",
+  "@epub_image_alt": {
+    "description": "Placeholder shown when a chapter image resource is missing or fails to decode but has alt text, in epub_pane.dart; {alt} is the alt attribute from the ebook XHTML (content, not translated)."
+  },
+  "markdown_empty": "No content",
+  "@markdown_empty": {
+    "description": "Centered empty-state text when the rendered view is empty (empty AST or parse failure) in markdown_pane.dart, from top-level const markdownEmptyText."
+  },
+  "markdown_action_source": "Source",
+  "@markdown_action_source": {
+    "description": "Label of the top-right toggle button while the rendered view is shown (tap to switch to the raw source view), markdown_pane.dart."
+  },
+  "markdown_action_render": "Rendered",
+  "@markdown_action_render": {
+    "description": "Label of the top-right toggle button while the source view is shown (tap to switch back to the rendered view), markdown_pane.dart."
   }
 }

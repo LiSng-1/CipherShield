@@ -21,6 +21,7 @@ import '../widgets/async_thumb.dart';
 import '../widgets/backdrop.dart';
 import '../widgets/capsule_editor_sheet.dart';
 import '../widgets/ds_snack_bar.dart';
+import '../widgets/folder_sheets.dart';
 import '../widgets/import_progress_overlay.dart';
 import '../widgets/memory_card.dart';
 import '../widgets/security_score_card.dart';
@@ -29,6 +30,7 @@ import '../widgets/preview_veil.dart';
 import '../widgets/sel_batch_bar.dart';
 import '../widgets/partial_export_sheet.dart';
 import '../widgets/sel_selection.dart';
+import '../widgets/sort_sheet.dart';
 import '../widgets/timeline_grouping.dart';
 import 'album_overview_page.dart';
 import 'file_viewer_page.dart';
@@ -84,6 +86,10 @@ class _HomeShellState extends ConsumerState<HomeShell>
   List<Widget>? _tabs;
   int _tabsRevision = -1;
 
+  /// 当前可见 Tab 下标（文件 Tab = 2）。Tab 子树只构造一次、切换时不重建，
+  /// 因此用可通知值让常驻的文件 Tab 感知自己是否可见（仅可见时接管返回键）。
+  final ValueNotifier<int> _tabActive = ValueNotifier<int>(0);
+
   List<Widget> _currentTabs() {
     final int revision = DsColors.revision.value;
     if (_tabs == null || revision != _tabsRevision) {
@@ -91,7 +97,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
       _tabs = <Widget>[
         _MediaTab(kind: _MediaKind.image),
         _MediaTab(kind: _MediaKind.video),
-        _FilesTab(),
+        _FilesTab(shellTab: _tabActive),
         _SettingsTab(),
       ];
     }
@@ -109,6 +115,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
   @override
   void dispose() {
     _tabAnim.dispose();
+    _tabActive.dispose();
     super.dispose();
   }
 
@@ -128,6 +135,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
       _fromIndex = currentlyShown;
       _index = next;
     });
+    _tabActive.value = next;
     _tabAnim.forward(from: 0);
   }
 
@@ -1925,20 +1933,184 @@ class _MediaTabState extends ConsumerState<_MediaTab> {
 }
 
 class _FilesTab extends ConsumerStatefulWidget {
-  const _FilesTab();
+  const _FilesTab({required this.shellTab});
+
+  /// 主壳当前可见 Tab 下标（文件 Tab = 2）。Tab 子树常驻不重建，文件 Tab
+  /// 只有在可见时才接管系统返回键（否则返回键继续走主壳/退出语义）。
+  final ValueNotifier<int> shellTab;
 
   @override
   ConsumerState<_FilesTab> createState() => _FilesTabState();
 }
 
 class _FilesTabState extends ConsumerState<_FilesTab> {
+  /// 底部 Dock 中文件 Tab 的下标（与 `_currentTabs()` 的顺序一致）。
+  static const int _tabIndex = 2;
+
   final TextEditingController _search = TextEditingController();
   bool _importing = false;
 
+  /// M8 文件夹导航栈：`''`（根）→ 逐级进入的文件夹 id；栈深即返回键回退层级。
+  final List<String> _stack = <String>[''];
+
+  bool _selecting = false;
+  final Set<String> _selected = <String>{};
+  bool _batchBusy = false;
+
+  bool get _shellActive => widget.shellTab.value == _tabIndex;
+  String get _folderId => _stack.isEmpty ? '' : _stack.last;
+  bool get _atRoot => _stack.length <= 1;
+
+  static final ButtonStyle _linkStyle = TextButton.styleFrom(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    minimumSize: const Size(0, 28),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    visualDensity: VisualDensity.compact,
+    foregroundColor: DsColors.primary,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    widget.shellTab.addListener(_onShellTabChanged);
+  }
+
+  void _onShellTabChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    widget.shellTab.removeListener(_onShellTabChanged);
     _search.dispose();
     super.dispose();
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  // ------------------------- M8 文件夹导航栈 -------------------------
+
+  void _clearSelection() {
+    _selecting = false;
+    _selected.clear();
+    _batchBusy = false;
+  }
+
+  /// 进入下一级文件夹（导航栈压栈；清空搜索与多选）。
+  void _enterFolder(String id) {
+    setState(() {
+      _stack.add(id);
+      _search.clear();
+      _clearSelection();
+    });
+  }
+
+  /// 返回上一级（系统返回键 / 面包屑）。
+  void _goUp() {
+    if (_atRoot) return;
+    setState(() {
+      _stack.removeLast();
+      _search.clear();
+      _clearSelection();
+    });
+  }
+
+  /// 面包屑跳到第 [depth] 级（0 = 根；已是当前级则无操作）。
+  void _jumpTo(int depth) {
+    if (depth < 0 || depth >= _stack.length - 1) return;
+    setState(() {
+      _stack.removeRange(depth + 1, _stack.length);
+      _search.clear();
+      _clearSelection();
+    });
+  }
+
+  // ------------------------- 多选批量 -------------------------
+
+  void _enterSelection() {
+    setState(() {
+      _selecting = true;
+      _selected.clear();
+    });
+  }
+
+  void _exitSelection() {
+    setState(() {
+      _selecting = false;
+      _selected.clear();
+    });
+  }
+
+  void _toggleSelectAll(List<Entry> list) {
+    if (_batchBusy || list.isEmpty) return;
+    final bool all = list.every((Entry e) => _selected.contains(e.id));
+    setState(() {
+      _selected.clear();
+      if (!all) _selected.addAll(list.map((Entry e) => e.id));
+    });
+  }
+
+  void _onFileTap(Entry e) {
+    if (_selecting) {
+      setState(() {
+        if (!_selected.remove(e.id)) _selected.add(e.id);
+      });
+      return;
+    }
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => FileViewerPage(entry: e)));
+  }
+
+  Future<void> _runBatch(Future<void> Function() body) async {
+    if (_batchBusy) return;
+    setState(() => _batchBusy = true);
+    try {
+      await body();
+    } catch (e) {
+      if (mounted) _snack(l10n(context).home_batch_failed('$e'));
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
+  /// 批量移入回收站（复用 moveToRecycle 的软删除安全语义）。
+  Future<void> _batchRecycle() async {
+    if (_batchBusy || _selected.isEmpty) return;
+    final List<String> ids = _selected.toList();
+    final LibraryController lib = ref.read(libraryProvider.notifier);
+    await _runBatch(() async {
+      await lib.moveToRecycle(ids);
+      if (mounted) _exitSelection();
+      if (mounted) _snack(l10n(context).dedup_bulk_done_snack(ids.length));
+    });
+  }
+
+  /// 批量移动到文件夹（文件夹选择弹层，复用 album_sheets 的弹层模式）。
+  Future<void> _batchMoveToFolder() async {
+    if (_batchBusy || _selected.isEmpty) return;
+    final List<String> ids = _selected.toList();
+    await _runBatch(() async {
+      await showMoveToFolderSheet(context, ref, entryIds: ids);
+      if (mounted) _exitSelection();
+    });
+  }
+
+  /// 顶部命令条「新建文件夹」：在当前目录创建。
+  Future<void> _createFolder() async {
+    final Folder? folder = await showCreateFolderDialog(
+      context,
+      ref,
+      parentId: _folderId,
+    );
+    if (folder != null && mounted) {
+      _snack(l10n(context).folder_created_snack(folder.name));
+    }
   }
 
   /// 文件 Tab 多选导入（OPEN_DOCUMENT，零权限；共用 import_flow 管线）。
@@ -1957,6 +2129,8 @@ class _FilesTabState extends ConsumerState<_FilesTab> {
       context: context,
       source: l10n(context).home_import_source_files(entries.length),
       entries: entries,
+      // M8：文件页处于某文件夹时，新导入的 file 条目落入当前文件夹。
+      targetFolderId: _folderId,
       onImporting: (bool v) {
         if (mounted) setState(() => _importing = v);
       },
@@ -1985,126 +2159,527 @@ class _FilesTabState extends ConsumerState<_FilesTab> {
   Widget build(BuildContext context) {
     final LibraryState lib = ref.watch(libraryProvider);
     if (lib.loadFailed) return _LibraryLoadErrorView(state: lib);
-    final List<Entry> all = lib.byKind(EntryKind.file);
+    final LibraryController ctl = ref.read(libraryProvider.notifier);
+    // 当前文件夹已被删除（别处删除/恢复流程）→ 回退根，避免视图指向不存在的目录。
+    if (!_atRoot && ctl.folderById(_folderId) == null) {
+      _stack
+        ..clear()
+        ..add('');
+      _clearSelection();
+    }
+    final AppSettings st = ref.watch(settingsProvider);
+
     final String q = _search.text.trim().toLowerCase();
+    // 搜索只作用于当前目录的文件（与原实现同谓词）；搜索时不列文件夹。
+    final List<Entry> base = ctl.entriesOfFolder(_folderId);
     final List<Entry> files = q.isEmpty
-        ? all
-        : all
+        ? base
+        : base
               .where(
-                (e) =>
+                (Entry e) =>
                     e.fileName.toLowerCase().contains(q) ||
                     e.note.toLowerCase().contains(q),
               )
               .toList();
-    final int total = files.fold(0, (s, e) => s + e.plainSize);
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(
-        DsSpace.lg,
-        DsSpace.lg,
-        DsSpace.lg,
-        110,
-      ),
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: DsSpace.xs),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                l10n(context).home_tab_file,
-                style: const TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
-                ),
+    final List<Entry> sorted = _sortFiles(files, st);
+    final List<Folder> subFolders = q.isEmpty
+        ? ctl.childFolders(_folderId)
+        : const <Folder>[];
+    final int total = sorted.fold(0, (int s, Entry e) => s + e.plainSize);
+    final List<Entry> allFiles = lib.byKind(EntryKind.file);
+
+    // 数据/筛选变化后清掉已不在当前列表里的选中项（与图片/视频 Tab 同规则）。
+    final Set<String> visibleIds = <String>{for (final Entry e in sorted) e.id};
+    if (_selected.isNotEmpty) {
+      final Set<String> next = pruneSelectionIds(_selected, visibleIds);
+      if (next.length != _selected.length) {
+        _selected
+          ..clear()
+          ..addAll(next);
+      }
+    }
+    if (_selecting && visibleIds.isEmpty) _clearSelection();
+
+    return PopScope(
+      // 文件 Tab 可见且不在根目录时接管返回键：返回上一级，而不是退出应用。
+      canPop: !_shellActive || _atRoot,
+      onPopInvokedWithResult: (bool didPop, Object? result) {
+        if (didPop || !_shellActive || _atRoot) return;
+        _goUp();
+      },
+      child: Column(
+        children: <Widget>[
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(
+                DsSpace.lg,
+                DsSpace.lg,
+                DsSpace.lg,
+                110,
               ),
-              const SizedBox(width: DsSpace.sm),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 5),
-                child: Text(
-                  l10n(context).home_count_size(files.length, _fmt(total)),
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: DsColors.textSecondary,
+              children: <Widget>[
+                // 标题行：文件 + 当前目录计数。
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: DsSpace.xs),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: <Widget>[
+                      Text(
+                        l10n(context).home_tab_file,
+                        style: const TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.4,
+                        ),
+                      ),
+                      const SizedBox(width: DsSpace.sm),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 5),
+                        child: Text(
+                          l10n(
+                            context,
+                          ).home_count_size(sorted.length, _fmt(total)),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: DsColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
+                ),
+                const SizedBox(height: DsSpace.md),
+                // 顶部命令条：排序 / 新建文件夹 / 多选。
+                _buildCommandRow(sorted),
+                const SizedBox(height: DsSpace.sm),
+                // 面包屑：根 / 子路径，点按回退到该级。
+                _buildBreadcrumb(ctl),
+                const SizedBox(height: DsSpace.sm),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: DsSpace.xs),
+                  child: DsSearchField(
+                    hint: l10n(context).home_search_files_hint,
+                    controller: _search,
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                const SizedBox(height: DsSpace.lg),
+                if (q.isNotEmpty && sorted.isEmpty)
+                  DsEmptyState(
+                    icon: Icons.search_off_rounded,
+                    title: l10n(context).home_search_no_match_title,
+                    message: l10n(
+                      context,
+                    ).home_search_no_match_message(_search.text.trim()),
+                    action: DsButton(
+                      label: l10n(context).home_search_clear,
+                      icon: Icons.close_rounded,
+                      expand: false,
+                      tone: DsButtonTone.tonal,
+                      onPressed: () => setState(() {
+                        _search.clear();
+                      }),
+                    ),
+                  )
+                else if (sorted.isEmpty && subFolders.isEmpty)
+                  allFiles.isEmpty && _atRoot
+                  ? DsEmptyState(
+                      icon: Icons.folder_open_rounded,
+                      title: l10n(context).home_empty_files_title,
+                      message: l10n(context).home_empty_files_message,
+                      action: DsButton(
+                        label: l10n(context).home_import_files_action,
+                        icon: Icons.add_rounded,
+                        expand: false,
+                        tone: DsButtonTone.tonal,
+                        onPressed: _importing ? null : () => _filesImport(),
+                      ),
+                    )
+                  : DsEmptyState(
+                      icon: Icons.folder_open_rounded,
+                      title: l10n(context).folder_empty_title,
+                      message: l10n(context).folder_empty_message,
+                      action: DsButton(
+                        label: l10n(context).home_import_files_action,
+                        icon: Icons.add_rounded,
+                        expand: false,
+                        tone: DsButtonTone.tonal,
+                        onPressed: _importing ? null : () => _filesImport(),
+                      ),
+                    )
+                else ...<Widget>[
+                  if (subFolders.isNotEmpty) _buildFolderCard(subFolders, ctl),
+                  if (sorted.isNotEmpty) _buildFileCard(sorted),
+                  if (sorted.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: DsSpace.xs,
+                        vertical: DsSpace.sm,
+                      ),
+                      child: Text(
+                        _atRoot
+                            ? l10n(context).home_empty_files_title
+                            : l10n(context).folder_no_files,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: DsColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: _importing ? null : _filesImport,
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: Text(
+                        _importing
+                            ? l10n(context).home_import_in_progress
+                            : l10n(context).home_import_files_action,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (_selecting) _buildBatchBar(sorted),
+        ],
+      ),
+    );
+  }
+
+  /// 顶部命令条：排序（复用既有排序面板）/ 新建文件夹 / 多选。
+  Widget _buildCommandRow(List<Entry> files) {
+    return Row(
+      children: <Widget>[
+        _HeaderActionButton(
+          key: const ValueKey<String>('files.header.sort'),
+          icon: Icons.sort_rounded,
+          label: l10n(context).home_sort_title,
+          onPressed: _selecting ? null : () => showSortSheet(context),
+        ),
+        const SizedBox(width: 4),
+        _HeaderActionButton(
+          key: const ValueKey<String>('files.header.new_folder'),
+          icon: Icons.create_new_folder_outlined,
+          label: l10n(context).folder_create,
+          onPressed: _selecting || _importing ? null : _createFolder,
+        ),
+        const SizedBox(width: 4),
+        _HeaderActionButton(
+          key: const ValueKey<String>('files.header.select'),
+          icon: _selecting ? Icons.check_rounded : Icons.check_box_outlined,
+          label: _selecting
+              ? l10n(context).common_done
+              : l10n(context).home_action_multi_select,
+          highlighted: _selecting,
+          onPressed: _selecting
+              ? _exitSelection
+              : (files.isEmpty ? null : _enterSelection),
+        ),
+      ],
+    );
+  }
+
+  /// 面包屑：根 / 子文件夹路径；点按非当前级回退到该级。
+  Widget _buildBreadcrumb(LibraryController ctl) {
+    final List<Widget> segments = <Widget>[];
+    for (int i = 0; i < _stack.length; i++) {
+      final bool current = i == _stack.length - 1;
+      final String label = i == 0
+          ? l10n(context).folder_crumb_root
+          : (ctl.folderById(_stack[i])?.name ??
+                l10n(context).folder_crumb_root);
+      if (i > 0) {
+        segments.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              '›',
+              style: TextStyle(fontSize: 13, color: DsColors.textTertiary),
+            ),
+          ),
+        );
+      }
+      segments.add(
+        GestureDetector(
+          key: ValueKey<String>('files.crumb.$i'),
+          behavior: HitTestBehavior.opaque,
+          onTap: current ? null : () => _jumpTo(i),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: current ? FontWeight.w700 : FontWeight.w500,
+                color: current ? DsColors.text : DsColors.textSecondary,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: DsSpace.xs),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        child: Row(mainAxisSize: MainAxisSize.min, children: segments),
+      ),
+    );
+  }
+
+  /// 文件夹卡片区（在文件之前）。
+  Widget _buildFolderCard(List<Folder> folders, LibraryController ctl) {
+    return DsCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: <Widget>[
+          for (int i = 0; i < folders.length; i++) ...<Widget>[
+            if (i > 0)
+              const Padding(
+                padding: EdgeInsets.only(left: 60),
+                child: Divider(height: 1),
+              ),
+            _buildFolderTile(folders[i], ctl),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 文件夹卡：点按进入下一级；长按打开 重命名 / 移动 / 删除 菜单。
+  Widget _buildFolderTile(Folder f, LibraryController ctl) {
+    final int fileCount = ctl.entriesOfFolder(f.id).length;
+    final int subCount = ctl.childFolders(f.id).length;
+    return GestureDetector(
+      key: ValueKey<String>('files.folder.${f.id}'),
+      behavior: HitTestBehavior.translucent,
+      onLongPress: _selecting
+          ? null
+          : () => showFolderActionsSheet(context, ref, f),
+      child: DsListTile(
+        icon: Icons.folder_rounded,
+        iconColor: DsColors.primary,
+        iconBg: DsColors.primarySoft,
+        title: f.name,
+        subtitle: l10n(context).folder_card_counts(fileCount, subCount),
+        showChevron: true,
+        onTap: _selecting ? null : () => _enterFolder(f.id),
+      ),
+    );
+  }
+
+  /// 文件卡片区（文件夹之后）。
+  Widget _buildFileCard(List<Entry> files) {
+    return DsCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: <Widget>[
+          for (int i = 0; i < files.length; i++) ...<Widget>[
+            if (i > 0)
+              const Padding(
+                padding: EdgeInsets.only(left: 60),
+                child: Divider(height: 1),
+              ),
+            _buildFileTile(files[i]),
+          ],
+        ],
+      ),
+    );
+  }
+
+  static String _extOf(String name) {
+    final int dot = name.lastIndexOf('.');
+    return dot >= 0 ? name.substring(dot + 1).toLowerCase() : '';
+  }
+
+  /// 与图片/视频 Tab 同一套 C5 排序（字段 × 方向），共用排序面板设置项。
+  List<Entry> _sortFiles(List<Entry> src, AppSettings st) {
+    final List<Entry> list = List<Entry>.of(src);
+    int compare(Entry a, Entry b) {
+      switch (st.sortField) {
+        case 'name':
+          return a.fileName.toLowerCase().compareTo(b.fileName.toLowerCase());
+        case 'size':
+          return a.plainSize.compareTo(b.plainSize);
+        case 'type':
+          return _extOf(a.fileName).compareTo(_extOf(b.fileName));
+        default: // date
+          return a.takenAt.compareTo(b.takenAt);
+      }
+    }
+
+    list.sort(
+      (Entry a, Entry b) => st.sortDir == 'asc' ? compare(a, b) : -compare(a, b),
+    );
+    return list;
+  }
+
+  /// 底部批量操作条（文件 Tab 版：全选/退出 + 移动到文件夹/移入回收站）。
+  Widget _buildBatchBar(List<Entry> files) {
+    final int count = _selected.length;
+    final bool allSelected =
+        files.isNotEmpty && files.every((Entry e) => _selected.contains(e.id));
+    return Padding(
+      padding: EdgeInsets.only(bottom: dsBottomBarInset(context)),
+      child: DsCard(
+        radius: DsRadius.lg,
+        padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Text(
+                  l10n(context).album_selected_count(count),
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const Spacer(),
+                TextButton(
+                  style: _linkStyle,
+                  onPressed: _batchBusy || files.isEmpty
+                      ? null
+                      : () => _toggleSelectAll(files),
+                  child: Text(
+                    allSelected
+                        ? l10n(context).common_deselect_all
+                        : l10n(context).common_select_all,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  style: _linkStyle,
+                  onPressed: _exitSelection,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      const Icon(Icons.close_rounded, size: 15),
+                      const SizedBox(width: 2),
+                      Text(
+                        l10n(context).common_done,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              child: Row(
+                children: <Widget>[
+                  _batchAction(
+                    icon: Icons.drive_file_move_outline,
+                    label: l10n(context).folder_move_to,
+                    onPressed: _batchBusy || count == 0
+                        ? null
+                        : _batchMoveToFolder,
+                  ),
+                  const SizedBox(width: 8),
+                  _batchAction(
+                    icon: Icons.delete_outline_rounded,
+                    label: l10n(context).home_action_move_to_trash,
+                    danger: true,
+                    onPressed: _batchBusy || count == 0 ? null : _batchRecycle,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _batchAction({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+    bool danger = false,
+  }) {
+    final bool enabled = onPressed != null;
+    final Color fg = enabled
+        ? (danger ? DsColors.danger : DsColors.primary)
+        : DsColors.textTertiary.withValues(alpha: 0.7);
+    final Color bg = enabled
+        ? (danger ? DsColors.dangerSoft : DsColors.primarySoft)
+        : DsColors.surfaceAlt;
+    return Material(
+      color: bg.withValues(alpha: enabled ? 0.85 : 0.55),
+      borderRadius: BorderRadius.circular(DsRadius.pill),
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(DsRadius.pill),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 17, color: fg),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: fg,
                 ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: DsSpace.md),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: DsSpace.xs),
-          child: DsSearchField(
-            hint: l10n(context).home_search_files_hint,
-            controller: _search,
-            onChanged: (_) => setState(() {}),
-          ),
-        ),
-        const SizedBox(height: DsSpace.lg),
-        if (all.isEmpty)
-          DsEmptyState(
-            icon: Icons.folder_open_rounded,
-            title: l10n(context).home_empty_files_title,
-            message: l10n(context).home_empty_files_message,
-            action: DsButton(
-              label: l10n(context).home_import_files_action,
-              icon: Icons.add_rounded,
-              expand: false,
-              tone: DsButtonTone.tonal,
-              onPressed: _importing ? null : () => _filesImport(),
-            ),
-          )
-        else if (files.isEmpty)
-          DsEmptyState(
-            icon: Icons.search_off_rounded,
-            title: l10n(context).home_search_no_match_title,
-            message: l10n(
-              context,
-            ).home_search_no_match_message(_search.text.trim()),
-            action: DsButton(
-              label: l10n(context).home_search_clear,
-              icon: Icons.close_rounded,
-              expand: false,
-              tone: DsButtonTone.tonal,
-              onPressed: () => setState(() {
-                _search.clear();
-              }),
-            ),
-          )
-        else
-          DsCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                for (int i = 0; i < files.length; i++) ...[
-                  if (i > 0)
-                    const Padding(
-                      padding: EdgeInsets.only(left: 60),
-                      child: Divider(height: 1),
-                    ),
-                  _buildFileTile(files[i]),
-                ],
-              ],
-            ),
-          ),
-      ],
+      ),
     );
   }
 
   Widget _buildFileTile(Entry e) {
     final FileTypeVisual visual = fileTypeVisualFor(e.fileName);
+    final bool selected = _selected.contains(e.id);
     return DsListTile(
+      key: ValueKey<String>('files.entry.${e.id}'),
       icon: visual.icon,
       iconColor: visual.color,
       iconBg: visual.color.withValues(alpha: 0.12),
       title: e.fileName,
       subtitle:
           '${_fmt(e.plainSize)}${e.relPath != null ? ' · ${e.relPath}' : ''}',
-      showChevron: true,
-      onTap: () => Navigator.of(
-        context,
-      ).push(MaterialPageRoute<void>(builder: (_) => FileViewerPage(entry: e))),
+      showChevron: !_selecting,
+      trailing: _selecting ? _selectionDot(selected) : null,
+      onTap: () => _onFileTap(e),
+    );
+  }
+
+  /// 多选态的选中指示（替代右侧 chevron）。
+  Widget _selectionDot(bool selected) {
+    return Container(
+      width: 20,
+      height: 20,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: selected ? DsColors.primary : Colors.transparent,
+        border: Border.all(
+          color: selected ? DsColors.primary : DsColors.outline,
+          width: 1.6,
+        ),
+      ),
+      child: selected
+          ? const Icon(Icons.check_rounded, size: 14, color: Colors.white)
+          : null,
     );
   }
 }

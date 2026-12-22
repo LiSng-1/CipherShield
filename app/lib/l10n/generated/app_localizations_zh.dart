@@ -4185,4 +4185,349 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get common_confirm => '确认';
+
+  @override
+  String get folder_create => '新建文件夹';
+
+  @override
+  String get folder_name_hint => '输入文件夹名称';
+
+  @override
+  String folder_create_failed(Object error) {
+    return '新建文件夹失败：$error';
+  }
+
+  @override
+  String get folder_rename_title => '重命名文件夹';
+
+  @override
+  String folder_rename_failed(Object error) {
+    return '重命名失败：$error';
+  }
+
+  @override
+  String get folder_delete_title => '删除文件夹';
+
+  @override
+  String folder_delete_message(num files, Object name, num subfolders) {
+    String _temp0 = intl.Intl.pluralLogic(
+      subfolders,
+      locale: localeName,
+      other: '、$subfolders 个子文件夹',
+      zero: '',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      subfolders,
+      locale: localeName,
+      other: '$subfolders 个子文件夹',
+      zero: '',
+    );
+    String _temp2 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: '$files 个文件$_temp0',
+      zero: '$_temp1',
+    );
+    return '文件夹「$name」内有 $_temp2，删除后其中的文件将移入回收站，可随时恢复。';
+  }
+
+  @override
+  String get folder_delete_confirm => '删除';
+
+  @override
+  String folder_deleted_snack(Object name) {
+    return '已删除文件夹「$name」';
+  }
+
+  @override
+  String folder_delete_failed(Object error) {
+    return '删除文件夹失败：$error';
+  }
+
+  @override
+  String get folder_move_to => '移动到文件夹';
+
+  @override
+  String get folder_pick_parent_hint => '选择新的上级目录';
+
+  @override
+  String get folder_root => '根目录';
+
+  @override
+  String get folder_default_name => '文件夹';
+
+  @override
+  String folder_moved_snack(Object name) {
+    return '已移动到「$name」';
+  }
+
+  @override
+  String folder_move_failed(Object error) {
+    return '移动失败：$error';
+  }
+
+  @override
+  String folder_created_snack(Object name) {
+    return '已创建文件夹「$name」';
+  }
+
+  @override
+  String get folder_empty_title => '此文件夹为空';
+
+  @override
+  String get folder_empty_message => '可以把文件移动到这里，导入的文件也会落在当前文件夹。';
+
+  @override
+  String get folder_no_files => '此文件夹还没有文件';
+
+  @override
+  String get folder_crumb_root => '根';
+
+  @override
+  String folder_card_counts(num files, num subfolders) {
+    String _temp0 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: '$files 个文件',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      subfolders,
+      locale: localeName,
+      other: ' · $subfolders 个子文件夹',
+      zero: '',
+    );
+    return '$_temp0$_temp1';
+  }
+
+  @override
+  String get folder_unnamed => '未命名文件夹';
+
+  @override
+  String folder_err_not_found(Object id) {
+    return '目标文件夹不存在：$id';
+  }
+
+  @override
+  String get folder_err_cycle => '不能把文件夹移动到自身或它的子文件夹';
+
+  @override
+  String get audio_error_title => '音频无法播放';
+
+  @override
+  String get audio_error_detail => '文件可能已损坏或格式暂不支持';
+
+  @override
+  String audio_track_index(Object index, Object total) {
+    return '$index/$total 首';
+  }
+
+  @override
+  String get audio_tooltip_prev => '上一曲';
+
+  @override
+  String get audio_tooltip_next => '下一曲';
+
+  @override
+  String get archive_unsupported => '暂不支持预览，可导出后用外部工具打开';
+
+  @override
+  String get archive_corrupt => '无法打开压缩包：文件损坏或不是有效的压缩格式';
+
+  @override
+  String get archive_empty_title => '压缩包内没有文件';
+
+  @override
+  String get archive_empty_hint => '该压缩包没有任何可浏览的条目';
+
+  @override
+  String get archive_unknown_format => '无法识别的压缩格式，暂不支持预览';
+
+  @override
+  String get archive_preview_pending => '暂不可预览';
+
+  @override
+  String get archive_not_previewable => '暂不可预览，可解压后用外部工具打开';
+
+  @override
+  String get archive_locked => '保险库已锁定，请先解锁后重试';
+
+  @override
+  String get archive_text_unreadable => '无法预览该文件：内容过大或不是文本';
+
+  @override
+  String get archive_extracting_title => '正在解压到保险库…';
+
+  @override
+  String get archive_extracting_hint => '明文仅在内存中处理，完成后加密入库';
+
+  @override
+  String get archive_extract_done_title => '解压完成';
+
+  @override
+  String get archive_extract_failed_title => '解压失败';
+
+  @override
+  String archive_export_done(Object count) {
+    return '已导出 $count 个文件到系统文件夹';
+  }
+
+  @override
+  String archive_export_cancelled(Object count) {
+    return '已取消导出（已导出 $count 个）';
+  }
+
+  @override
+  String archive_extract_snack(Object count) {
+    return '已解压 $count 个文件到保险库';
+  }
+
+  @override
+  String archive_selected_count(Object count) {
+    return '已选择 $count 个文件';
+  }
+
+  @override
+  String get archive_select => '选择';
+
+  @override
+  String get archive_extract_action => '解压到保险库';
+
+  @override
+  String get archive_export_action => '导出到系统文件夹';
+
+  @override
+  String get archive_back_up_tooltip => '返回上一级';
+
+  @override
+  String get archive_image_decode_error => '无法解码该图片';
+
+  @override
+  String get archive_folder_label => '文件夹';
+
+  @override
+  String archive_bomb_entries(Object max) {
+    return '压缩包条目数超过 $max 个，已拒绝打开（疑似解压炸弹）';
+  }
+
+  @override
+  String archive_bomb_entry_size(Object size) {
+    return '单个文件解压后超过 $size，已拒绝解压（疑似解压炸弹）';
+  }
+
+  @override
+  String archive_bomb_total(Object size) {
+    return '解压后总大小超过 $size，已拒绝解压（疑似解压炸弹）';
+  }
+
+  @override
+  String archive_entry_missing(Object path) {
+    return '压缩包内不存在该条目：$path';
+  }
+
+  @override
+  String archive_extract_failed_summary(Object count, Object error) {
+    return '解压失败：$error（已入库 $count 个）';
+  }
+
+  @override
+  String archive_export_interrupted(Object count, Object error) {
+    return '导出中断：$error（已导出 $count 个）';
+  }
+
+  @override
+  String archive_extract_error(Object error) {
+    return '解压失败：$error';
+  }
+
+  @override
+  String archive_extract_done_summary(Object count) {
+    return '已加密入库 $count 个文件';
+  }
+
+  @override
+  String archive_extract_failed_list(Object count, Object details) {
+    return '$count 个失败：$details';
+  }
+
+  @override
+  String get office_error_corrupt => '文件已损坏，或不是有效的 Office 文档';
+
+  @override
+  String get office_error_unsupported => '暂不支持该 Office 文件类型';
+
+  @override
+  String get office_empty => '该文件不包含可显示的内容';
+
+  @override
+  String get office_sheet_empty => '该工作表没有内容';
+
+  @override
+  String office_page_indicator(Object current, Object total) {
+    return '第 $current / $total 页';
+  }
+
+  @override
+  String get office_prev_page => '上一页';
+
+  @override
+  String get office_next_page => '下一页';
+
+  @override
+  String office_sheet_default_name(Object index) {
+    return '工作表 $index';
+  }
+
+  @override
+  String get epub_error => '文件损坏或不是有效的 EPUB 文件';
+
+  @override
+  String get epub_chapter_missing => '章节内容缺失';
+
+  @override
+  String get epub_chapter_empty => '本章没有内容';
+
+  @override
+  String get epub_toc => '目录';
+
+  @override
+  String get epub_prev_chapter => '上一章';
+
+  @override
+  String get epub_next_chapter => '下一章';
+
+  @override
+  String epub_chapter_progress(Object current, Object total) {
+    return '第 $current / $total 章';
+  }
+
+  @override
+  String epub_chapter_fallback_title(Object number) {
+    return '第 $number 章';
+  }
+
+  @override
+  String get epub_start_reading => '开始阅读';
+
+  @override
+  String get epub_font_decrease => 'A-';
+
+  @override
+  String get epub_font_increase => 'A+';
+
+  @override
+  String get epub_image_placeholder => '[图片]';
+
+  @override
+  String epub_image_alt(Object alt) {
+    return '[图片: $alt]';
+  }
+
+  @override
+  String get markdown_empty => '暂无内容';
+
+  @override
+  String get markdown_action_source => '源码';
+
+  @override
+  String get markdown_action_render => '渲染';
 }

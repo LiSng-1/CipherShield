@@ -1,0 +1,23 @@
+{
+  "@@locale": "en",
+  "audio_error_title": "Audio cannot be played",
+  "@audio_error_title": {
+    "description": "Title of the central error state on the Audio player page (audio_player_page.dart): the 15px bold gray-white line under the white error_outline icon (ValueKey audio.error). Shown when the in-memory loopback server fails to bind, loading a track's bytes fails, the player fails to initialize or play, or the player reports hasError. Unlike video_error_playback (\"Cannot play: {error}\"), this is a parameterless generic title with no error detail; the supporting line is audio_error_detail."
+  },
+  "audio_error_detail": "The file may be corrupted or the format is not yet supported",
+  "@audio_error_detail": {
+    "description": "Supporting line directly under the audio error title (audio_error_title) on the Audio player page (12px light gray, centered, single line); displayed when the error is the generic \"Audio cannot be played\". Tone: brief failure explanation without technical detail."
+  },
+  "audio_track_index": "{index}/{total} tracks",
+  "@audio_track_index": {
+    "description": "Track index under the file name at the top of the Audio player page (white at 54% opacity, 11px bold), shown only in playlist mode (same-directory tracks supplied); index is the current track number starting at 1 and total is the number of tracks, e.g. \"3/12 tracks\"."
+  },
+  "audio_tooltip_prev": "Previous track",
+  "@audio_tooltip_prev": {
+    "description": "Tooltip/accessibility label of the leftmost \"Previous track\" button (skip_previous icon) in the bottom control bar of the Audio player page; still shown while the button is disabled in single-track mode. Distinct from video_tooltip_previous (\"Previous episode\"): audio counts tracks."
+  },
+  "audio_tooltip_next": "Next track",
+  "@audio_tooltip_next": {
+    "description": "Tooltip/accessibility label of the rightmost \"Next track\" button (skip_next icon) in the bottom control bar of the Audio player page; still shown while the button is disabled in single-track mode. Distinct from video_tooltip_next (\"Next episode\"): audio counts tracks."
+  }
+}

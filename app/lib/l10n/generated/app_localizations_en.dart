@@ -4485,4 +4485,381 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get common_confirm => 'Confirm';
+
+  @override
+  String get folder_create => 'New folder';
+
+  @override
+  String get folder_name_hint => 'Folder name';
+
+  @override
+  String folder_create_failed(Object error) {
+    return 'Failed to create folder: $error';
+  }
+
+  @override
+  String get folder_rename_title => 'Rename folder';
+
+  @override
+  String folder_rename_failed(Object error) {
+    return 'Failed to rename: $error';
+  }
+
+  @override
+  String get folder_delete_title => 'Delete folder';
+
+  @override
+  String folder_delete_message(num files, Object name, num subfolders) {
+    String _temp0 = intl.Intl.pluralLogic(
+      subfolders,
+      locale: localeName,
+      other: 'subfolders',
+      one: 'subfolder',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      subfolders,
+      locale: localeName,
+      other: ', and $subfolders $_temp0',
+      zero: '',
+    );
+    String _temp2 = intl.Intl.pluralLogic(
+      subfolders,
+      locale: localeName,
+      other: 'subfolders',
+      one: 'subfolder',
+    );
+    String _temp3 = intl.Intl.pluralLogic(
+      subfolders,
+      locale: localeName,
+      other: ', and $subfolders $_temp2',
+      zero: '',
+    );
+    String _temp4 = intl.Intl.pluralLogic(
+      subfolders,
+      locale: localeName,
+      other: '$subfolders subfolders',
+      zero: '',
+    );
+    String _temp5 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: '$files files$_temp1',
+      one: '$files file$_temp3',
+      zero: '$_temp4',
+    );
+    return 'Folder \"$name\" contains $_temp5, and its files will be moved to the trash so you can restore them at any time.';
+  }
+
+  @override
+  String get folder_delete_confirm => 'Delete';
+
+  @override
+  String folder_deleted_snack(Object name) {
+    return 'Deleted folder \"$name\"';
+  }
+
+  @override
+  String folder_delete_failed(Object error) {
+    return 'Failed to delete folder: $error';
+  }
+
+  @override
+  String get folder_move_to => 'Move to folder';
+
+  @override
+  String get folder_pick_parent_hint => 'Choose a new parent folder';
+
+  @override
+  String get folder_root => 'Root';
+
+  @override
+  String get folder_default_name => 'Folder';
+
+  @override
+  String folder_moved_snack(Object name) {
+    return 'Moved to \"$name\"';
+  }
+
+  @override
+  String folder_move_failed(Object error) {
+    return 'Failed to move: $error';
+  }
+
+  @override
+  String folder_created_snack(Object name) {
+    return 'Created folder \"$name\"';
+  }
+
+  @override
+  String get folder_empty_title => 'This folder is empty';
+
+  @override
+  String get folder_empty_message =>
+      'Move files here, or imported files will land in this folder.';
+
+  @override
+  String get folder_no_files => 'This folder has no files yet';
+
+  @override
+  String get folder_crumb_root => 'Root';
+
+  @override
+  String folder_card_counts(num files, num subfolders) {
+    String _temp0 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: '$files files',
+      one: '$files file',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      subfolders,
+      locale: localeName,
+      other: ' · $subfolders subfolders',
+      one: ' · 1 subfolder',
+      zero: '',
+    );
+    return '$_temp0$_temp1';
+  }
+
+  @override
+  String get folder_unnamed => 'Untitled folder';
+
+  @override
+  String folder_err_not_found(Object id) {
+    return 'Target folder does not exist: $id';
+  }
+
+  @override
+  String get folder_err_cycle =>
+      'Cannot move a folder into itself or its subfolders';
+
+  @override
+  String get audio_error_title => 'Audio cannot be played';
+
+  @override
+  String get audio_error_detail =>
+      'The file may be corrupted or the format is not yet supported';
+
+  @override
+  String audio_track_index(Object index, Object total) {
+    return '$index/$total tracks';
+  }
+
+  @override
+  String get audio_tooltip_prev => 'Previous track';
+
+  @override
+  String get audio_tooltip_next => 'Next track';
+
+  @override
+  String get archive_unsupported =>
+      'Preview not available; export the file and open it with an external app';
+
+  @override
+  String get archive_corrupt =>
+      'Cannot open archive: the file is damaged or not a valid archive format';
+
+  @override
+  String get archive_empty_title => 'No files in this archive';
+
+  @override
+  String get archive_empty_hint => 'This archive has no browsable entries';
+
+  @override
+  String get archive_unknown_format =>
+      'Unrecognized archive format; preview is not available';
+
+  @override
+  String get archive_preview_pending => 'Not previewable';
+
+  @override
+  String get archive_not_previewable =>
+      'Not previewable; extract it and open it with an external app';
+
+  @override
+  String get archive_locked => 'The vault is locked. Unlock it and try again.';
+
+  @override
+  String get archive_text_unreadable =>
+      'Cannot preview this file: too large or not plain text';
+
+  @override
+  String get archive_extracting_title => 'Extracting to vault…';
+
+  @override
+  String get archive_extracting_hint =>
+      'Plaintext stays in memory only; entries are encrypted when saved to the vault';
+
+  @override
+  String get archive_extract_done_title => 'Extraction complete';
+
+  @override
+  String get archive_extract_failed_title => 'Extraction failed';
+
+  @override
+  String archive_export_done(Object count) {
+    return '$count files exported to the system folder';
+  }
+
+  @override
+  String archive_export_cancelled(Object count) {
+    return 'Export cancelled ($count files exported)';
+  }
+
+  @override
+  String archive_extract_snack(Object count) {
+    return '$count files extracted to the vault';
+  }
+
+  @override
+  String archive_selected_count(Object count) {
+    return '$count files selected';
+  }
+
+  @override
+  String get archive_select => 'Select';
+
+  @override
+  String get archive_extract_action => 'Extract to vault';
+
+  @override
+  String get archive_export_action => 'Export to system folder';
+
+  @override
+  String get archive_back_up_tooltip => 'Up one level';
+
+  @override
+  String get archive_image_decode_error => 'Cannot decode this image';
+
+  @override
+  String get archive_folder_label => 'Folder';
+
+  @override
+  String archive_bomb_entries(Object max) {
+    return 'Archive has more than $max entries; opening was refused (suspected zip bomb)';
+  }
+
+  @override
+  String archive_bomb_entry_size(Object size) {
+    return 'A single file expands beyond $size; extraction was refused (suspected zip bomb)';
+  }
+
+  @override
+  String archive_bomb_total(Object size) {
+    return 'Total expanded size exceeds $size; extraction was refused (suspected zip bomb)';
+  }
+
+  @override
+  String archive_entry_missing(Object path) {
+    return 'Entry not found in archive: $path';
+  }
+
+  @override
+  String archive_extract_failed_summary(Object count, Object error) {
+    return 'Extraction failed: $error ($count files imported)';
+  }
+
+  @override
+  String archive_export_interrupted(Object count, Object error) {
+    return 'Export interrupted: $error ($count files exported)';
+  }
+
+  @override
+  String archive_extract_error(Object error) {
+    return 'Extraction failed: $error';
+  }
+
+  @override
+  String archive_extract_done_summary(Object count) {
+    return '$count files encrypted and saved to the vault';
+  }
+
+  @override
+  String archive_extract_failed_list(Object count, Object details) {
+    return '$count failed: $details';
+  }
+
+  @override
+  String get office_error_corrupt =>
+      'The file is damaged or not a valid Office document';
+
+  @override
+  String get office_error_unsupported =>
+      'This Office file type is not supported yet';
+
+  @override
+  String get office_empty => 'This file has no displayable content';
+
+  @override
+  String get office_sheet_empty => 'This worksheet has no content';
+
+  @override
+  String office_page_indicator(Object current, Object total) {
+    return 'Page $current of $total';
+  }
+
+  @override
+  String get office_prev_page => 'Previous page';
+
+  @override
+  String get office_next_page => 'Next page';
+
+  @override
+  String office_sheet_default_name(Object index) {
+    return 'Sheet $index';
+  }
+
+  @override
+  String get epub_error => 'The file is damaged or not a valid EPUB file';
+
+  @override
+  String get epub_chapter_missing => 'Chapter content is missing';
+
+  @override
+  String get epub_chapter_empty => 'This chapter has no content';
+
+  @override
+  String get epub_toc => 'Contents';
+
+  @override
+  String get epub_prev_chapter => 'Previous chapter';
+
+  @override
+  String get epub_next_chapter => 'Next chapter';
+
+  @override
+  String epub_chapter_progress(Object current, Object total) {
+    return 'Chapter $current of $total';
+  }
+
+  @override
+  String epub_chapter_fallback_title(Object number) {
+    return 'Chapter $number';
+  }
+
+  @override
+  String get epub_start_reading => 'Start reading';
+
+  @override
+  String get epub_font_decrease => 'A-';
+
+  @override
+  String get epub_font_increase => 'A+';
+
+  @override
+  String get epub_image_placeholder => '[image]';
+
+  @override
+  String epub_image_alt(Object alt) {
+    return '[image: $alt]';
+  }
+
+  @override
+  String get markdown_empty => 'No content';
+
+  @override
+  String get markdown_action_source => 'Source';
+
+  @override
+  String get markdown_action_render => 'Rendered';
 }

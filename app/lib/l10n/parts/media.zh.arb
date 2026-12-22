@@ -1,0 +1,23 @@
+{
+  "@@locale": "zh",
+  "audio_error_title": "音频无法播放",
+  "@audio_error_title": {
+    "description": "音频播放页（audio_player_page.dart）中央错误态的标题：白色 error_outline 图标下方 15 号加粗灰白文字（ValueKey audio.error）。触发场景：内存 loopback 服务绑定失败、切换曲目读字节失败、播放器初始化/播放失败、播放器 hasError。与视频页 video_error_playback「无法播放：{error}」区分：本页是无参数的通用标题，不带错误详情；配套说明见 audio_error_detail。"
+  },
+  "audio_error_detail": "文件可能已损坏或格式暂不支持",
+  "@audio_error_detail": {
+    "description": "音频播放页错误态标题（audio_error_title）正下方的说明文字（12 号浅灰、居中单行）；当错误为通用的「音频无法播放」时显示本句。语气：简短的失败解释，不暴露技术细节。"
+  },
+  "audio_track_index": "{index}/{total} 首",
+  "@audio_track_index": {
+    "description": "音频播放页顶部文件名下方的曲目序号（白色 54% 透明、11 号加粗），仅播放列表模式（传入同目录曲目）显示；index 为当前曲序号（从 1 开始），total 为曲目总数，如「3/12 首」。"
+  },
+  "audio_tooltip_prev": "上一曲",
+  "@audio_tooltip_prev": {
+    "description": "音频播放页底部控制条最左侧「上一曲」按钮（skip_previous 图标）的 tooltip/无障碍提示；单曲模式下按钮禁用置灰时仍显示。与视频页 video_tooltip_previous「上一集」区分：音频按「曲」计数。"
+  },
+  "audio_tooltip_next": "下一曲",
+  "@audio_tooltip_next": {
+    "description": "音频播放页底部控制条最右侧「下一曲」按钮（skip_next 图标）的 tooltip/无障碍提示；单曲模式下按钮禁用置灰时仍显示。与视频页 video_tooltip_next「下一集」区分：音频按「曲」计数。"
+  }
+}
