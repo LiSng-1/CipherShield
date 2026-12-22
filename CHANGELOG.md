@@ -106,10 +106,10 @@
   权限中心、安全评分、深色时间表。
 - **UI**：浅色优先设计语言、液态玻璃底部导航、统一转场动效、应用/锁屏背景自定义。
 
-[Unreleased]: https://github.com/<owner>/CipherShield/compare/v3.0.5...HEAD
-[3.0.5]: https://github.com/<owner>/CipherShield/compare/v3.0.0...v3.0.5
-[3.0.0]: https://github.com/<owner>/CipherShield/compare/v2.4.0...v3.0.0
-[2.4.0]: https://github.com/<owner>/CipherShield/compare/v2.2.0...v2.4.0
-[2.2.0]: https://github.com/<owner>/CipherShield/compare/v2.1.0...v2.2.0
-[2.1.0]: https://github.com/<owner>/CipherShield/compare/v1.0.0...v2.1.0
-[1.0.0]: https://github.com/<owner>/CipherShield/releases/tag/v1.0.0
+[Unreleased]: https://github.com/LiSng-1/CipherShield/compare/v3.0.5...HEAD
+[3.0.5]: https://github.com/LiSng-1/CipherShield/compare/v3.0.0...v3.0.5
+[3.0.0]: https://github.com/LiSng-1/CipherShield/compare/v2.4.0...v3.0.0
+[2.4.0]: https://github.com/LiSng-1/CipherShield/compare/v2.2.0...v2.4.0
+[2.2.0]: https://github.com/LiSng-1/CipherShield/compare/v2.1.0...v2.2.0
+[2.1.0]: https://github.com/LiSng-1/CipherShield/compare/v1.0.0...v2.1.0
+[1.0.0]: https://github.com/LiSng-1/CipherShield/releases/tag/v1.0.0

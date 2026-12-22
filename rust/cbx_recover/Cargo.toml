@@ -4,7 +4,7 @@ version = "1.0.0"
 edition = "2021"
 description = "CipherShield standalone offline CBBX backup recovery tool (reuses cbx_core)"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/<owner>/CipherShield"
+repository = "https://github.com/LiSng-1/CipherShield"
 
 [[bin]]
 name = "cbx-recover"

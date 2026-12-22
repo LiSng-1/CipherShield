@@ -1,7 +1,7 @@
 name: cipher_shield
 description: "CipherShield — offline encrypted vault for photos, videos and files (Flutter + Rust crypto core)"
-homepage: https://github.com/<owner>/CipherShield
-repository: https://github.com/<owner>/CipherShield
+homepage: https://github.com/LiSng-1/CipherShield
+repository: https://github.com/LiSng-1/CipherShield
 license: GPL-3.0-or-later
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
